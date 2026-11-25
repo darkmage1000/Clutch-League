@@ -800,3 +800,23 @@ User: "make all the ui addons fit full screen with an ability to choose how tran
 - **Buttons:** FULL SCREEN / ZOOM / HIGHLIGHTS / HUD stay above the cards in both modes (y 168). The caster line is narrower and shifted left (900 wide at -130) to clear them.
 - **HUD n%** (`HudOpacitySetup`, left of HIGHLIGHTS) cycles 100 / 85 / 70 / 55 / 40 %, saved in PlayerPrefs "hudOpacity". `ApplyHudOpacity` puts a CanvasGroup alpha on every chrome piece, side panel and the caster - never on buttons.
 - **Checked** in Play: full screen at 100% and 55%, and the normal HUD (`Previews/Previews/f_full_fixed.png`, `f_full_55.png`, `f_normal_hud.png`).
+
+### GitHub (2026-11-25)
+The project is at https://github.com/darkmage1000/Clutch-League (branch `main`, commits as `darkmage1000 <darkmage1000@users.noreply.github.com>`). `.gitignore` leaves out Unity's generated folders, builds / APKs, keystores, IDE files and `Previews/` (the test harness's screenshots, ~90 MB). `.gitattributes` keeps `*.sh` / `*.py` LF so `Tools/deploy.sh` runs anywhere. Commit / push only when the user asks.
+
+### ADC damage, round 2 + the caster's early talk (2026-11-25)
+User: "ADC damage still sucks"; "caster doesn't need to say dead even game 20 secs in, they should talk about players until a kill or something happens or a good amount of time passes".
+- **Measured** (8 even games, a step-by-step probe):
+  - ADCs fight as long as anyone (~60 s a game) and do mid's damage per second fighting (160 vs 164).
+  - They were in range of their target only 39% of their fighting time.
+  - Marksmen got 49% of their champion damage from attacks.
+- **`MatchSim.MarksmanAutoMul` 1.3:** a marksman's basic attacks on champions (beside `MageAutoMul`).
+- **`Brain.KiteInRange`:** a kiting marksman moves round its target, keeping it at 0.85 x range, instead of backing straight off the threat and out of range.
+- **After** (RoleTargets, 10 games each):
+  - ADC damage share: real teams 22-24 -> 26% with the most gold; even teams 24%.
+  - Mid 23-26%, support 11-15%.
+  - Skill bench 100 / 80 / 80% (Lv 90 v 60, 85 v 70, 78 v 72).
+- **Caster** (`Commentary.PlayerTalk`): before the first kill and 5:00 (and always before 2:30) the filler is about the players.
+  - Lane matchups, mastery on the pick (comfort 85+ / surprise under 40), season kills and assists, big fanbases (3000+), the youngest (18 or under) and veterans (28+), career MVPs (10+).
+  - Never the same line twice a game (`casterSaid`).
+  - "Dead even" only after 8:00; before that, an even game gets a player line instead.

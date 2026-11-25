@@ -1717,6 +1717,13 @@ namespace ClutchLeague
                     Vector2 away = (u.pos - threat.pos).normalized;
                     Vector2 home = (Map.Core(u.team) - u.pos).normalized;
                     goal = Map.Clamp(u.pos + (away + home * 0.5f).normalized * 2.2f);
+                    // a marksman kites round its target, keeping it in range (2026-11-25: ADCs spent 61% of a fight out of
+                    // range - backing straight off the threat dropped their own target)
+                    if (KiteInRange && u.champ.role == Role.Marksman && target != null && target.alive && target != threat)
+                    {
+                        Vector2 off = goal - target.pos;
+                        if (off.sqrMagnitude > 0.01f && off.magnitude > u.range * 0.9f) goal = Map.Clamp(target.pos + off.normalized * u.range * 0.85f);
+                    }
                     return;
                 }
                 float dd = (target.pos - u.pos).magnitude;
@@ -2110,7 +2117,8 @@ namespace ClutchLeague
         public static float[] RoamLaneW = { 1.1f, 0.75f, 1f };   // how tempting a roam into each lane is (mid was everyone's target)
         public static float[] GankLaneW = { 1.1f, 0.9f, 1f };
         public static float TopRoamReach = 45f, TopRoamMul = 1.4f;
-        public static float AdcCaution = 1.5f, MidCaution = 1.25f;   // the ADC's / mid's escape read: time left in a fight it wants in hand, x this
+        public static float AdcCaution = 1.5f, MidCaution = 1.25f;
+        public static bool KiteInRange = true;   // marksmen kite round their target (PlanFightMovement)   // the ADC's / mid's escape read: time left in a fight it wants in hand, x this
         bool IsBotLaner => u.slot == 3 || u.slot == 4;
         static bool BotSlot(Unit x) => x.slot == 3 || x.slot == 4;
 

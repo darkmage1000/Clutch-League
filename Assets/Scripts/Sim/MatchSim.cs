@@ -635,6 +635,12 @@ namespace ClutchLeague
         /// magic champions 35%) and hit for 65% (2026-11-21: 41% of a mage's damage was basic attacks). Their spell
         /// cooldowns are 20% shorter to make up for it (`Champions.MageSpells`).</summary>
         public static float MageAutoAp = 0.1f, MageAutoMul = 0.65f;
+        /// <summary>
+        /// Marksmen's basic attacks on champions (2026-11-25, user: "ADC damage still sucks"). Measured: ADCs fight as
+        /// long as anyone (~60 s a game) and do mid's damage per second, but are in range of their target 39% of a
+        /// fight and only half their damage was attacks - the carry needs its attacks to count.
+        /// </summary>
+        public static float MarksmanAutoMul = 1.3f;
 
         /// <summary>Tanks and frontline supports: their abilities and shields grow with their bonus health.</summary>
         public static bool Tanky(Unit u) => u.IsChamp && (u.champ.role == Role.Tank || (u.champ.role == Role.Support && u.champ.Has(Tag.Frontline)));
@@ -905,6 +911,7 @@ namespace ClutchLeague
                     if (src.brain != null) mul *= 1f + (ab != null ? SkillDamageSpell : SkillDamage) * (src.brain.effMech - 0.6f);
                     if (dst.IsChamp) mul *= ChampVsChamp;
                     if (dst.IsChamp && src.slot == 4) mul *= SupportDamage;
+                    if (dst.IsChamp && ab == null && src.champ.role == Role.Marksman) mul *= MarksmanAutoMul;   // role targets: the carry's attacks
                     if (src.emberT > 0) mul *= 1.15f;
                     if (dst.IsStructure && colossusT[src.team] > 0) mul *= 1.4f;
                     if (dst.kind == Kind.Monster && src.brain != null) mul *= src.brain.MonsterDamage;

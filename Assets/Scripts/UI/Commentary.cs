@@ -29,7 +29,7 @@ namespace ClutchLeague
             casterText.rectTransform.Fill(16, 0, 16, 0);
             casterBox.gameObject.SetActive(false);
             casterT = 0; casterPrio = 0; casterQuietAt = 25f; casterKills = 0;
-            multiAt.Clear(); multiN.Clear(); streak.Clear();
+            multiAt.Clear(); multiN.Clear(); streak.Clear(); casterSaid.Clear();
             crng = new System.Random(series.sim.seed);
         }
 
@@ -122,10 +122,45 @@ namespace ClutchLeague
             }
         }
 
+        readonly HashSet<string> casterSaid = new HashSet<string>();
+
+        /// <summary>A line about the players: a lane matchup, how well someone knows their champion, their season, their
+        /// fans, their age - never the same line twice in a game.</summary>
+        string PlayerTalk(MatchSim sim)
+        {
+            var lines = new List<string>();
+            string[] lane = { "top", "the jungle", "mid", "bot", "support" };
+            for (int sl = 0; sl < 5; sl++)
+            {
+                var x = sim.teams[0][sl]; var y = sim.teams[1][sl];
+                lines.Add($"In {lane[sl]}: {Name(x)} on {x.champ.name} against {Name(y)} on {y.champ.name}.");
+            }
+            foreach (var tm in sim.teams)
+                foreach (var u in tm)
+                {
+                    var p = u.player; int m = p.mastery[u.champ.index];
+                    if (m >= 85) lines.Add($"{Name(u)} has played a lot of {u.champ.name} - {m} mastery. Comfort pick.");
+                    else if (m < 40) lines.Add($"{Name(u)} on {u.champ.name} is a surprise - only {m} mastery on it.");
+                    if (p.sGames >= 3) lines.Add($"{Name(u)}: {p.sKills} kills and {p.sAssists} assists in {p.sGames} games this season.");
+                    if (p.fans >= 3000) lines.Add($"{Name(u)} brings a big following - {p.fans:N0} fans tuned in for them.");
+                    if (p.age <= 18) lines.Add($"Only {p.age}, {Name(u)} is one of the youngest on the stage today.");
+                    else if (p.age >= 28) lines.Add($"{Name(u)}, {p.age} now, the veteran presence for {TeamT(u.team)}.");
+                    if (p.mvps >= 10) lines.Add($"{Name(u)} has {p.mvps} MVPs in their career - one to watch.");
+                }
+            var fresh = lines.Where(l => !casterSaid.Contains(l)).ToList();
+            if (fresh.Count == 0) { casterSaid.Clear(); fresh = lines; }
+            string pick = fresh[crng.Next(fresh.Count)];
+            casterSaid.Add(pick);
+            return pick;
+        }
+
         /// <summary>Talk when nothing's happening: the state of the game, farm, the next objective, someone on a streak.</summary>
         void Filler(MatchSim sim)
         {
             int a = series.MySide, b = 1 - a;
+            // early on, before anything has happened, the caster talks about the players (2026-11-25, user: "caster
+            // doesn't need to say dead even game 20 secs in, talk about players until a kill or a good amount of time")
+            if ((casterKills == 0 && sim.time < 300f) || sim.time < 150f) { Say(PlayerTalk(sim), 1, 5f); return; }
             float gd = sim.TeamGold(a) - sim.TeamGold(b);
             var all = sim.teams[0].Concat(sim.teams[1]).ToList();
             var farmer = all.OrderByDescending(u => u.cs).First();
@@ -134,7 +169,8 @@ namespace ClutchLeague
             var drake = sim.camps.FirstOrDefault(c => c.def.kind == CampKind.Drake);
             var options = new List<string>();
             if (Mathf.Abs(gd) > 1500f) { int lead = gd > 0 ? a : b; options.Add($"{TeamT(lead)} are {Mathf.Abs(gd) / 1000f:0.0}k gold ahead. {(sim.time > 900 ? "Can they close it?" : "Plenty of game left though.")}"); }
-            else options.Add(Pick("Dead even on gold - this one could go either way.", "Nothing between these teams right now.", "Very tight game so far."));
+            else if (sim.time > 480f) options.Add(Pick("Dead even on gold - this one could go either way.", "Nothing between these teams right now.", "Very tight game so far."));
+            else options.Add(PlayerTalk(sim));
             options.Add($"{Name(farmer)} is farming well: {farmer.cs} CS at {(int)sim.time / 60} minutes.");
             if (hotN >= 3) options.Add($"Keep an eye on {Name(hot)} - {hotN} kills without dying.");
             if (drake != null && !drake.up && drake.respawnAt - sim.time < 45f && drake.respawnAt > sim.time) options.Add($"Drake is back in {Mathf.CeilToInt(drake.respawnAt - sim.time)} seconds, both teams will want vision there.");
