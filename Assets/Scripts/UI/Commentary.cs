@@ -84,6 +84,7 @@ namespace ClutchLeague
                     else if (n == 3) Say(Pick($"TRIPLE KILL! {Name(k)} is taking over this fight!", $"{Name(k)} with the triple - what a play!"), 8);
                     else if (sim.teams[v.team].All(x => !x.alive)) Say(Pick($"ACE! {TeamT(k.team)} wipe the board!", $"That's an ACE for {TeamT(k.team)} - nobody left standing!"), 8);
                     else if (casterKills == 1) Say(Pick($"FIRST BLOOD to {Name(k)}, on {Name(v)}!", $"And {Name(k)} draws first blood!"), 7);
+                    else if (e.r >= 300f) Say(Pick($"SHUTDOWN! {Name(k)} cashes in {e.r:0} gold on {Name(v)}!", $"That's a {e.r:0} gold shutdown for {Name(k)} - {Name(v)} was worth a fortune!"), 7);
                     else if (vStreak >= 3) Say(Pick($"SHUTDOWN! {Name(k)} ends {Name(v)}'s run of {vStreak}!", $"{Name(v)} was on {vStreak} kills - {Name(k)} shuts it down!"), 7);
                     else if (n == 2) Say(Pick($"Double kill for {Name(k)}!", $"{Name(k)} picks up two!"), 6);
                     else if (gd < -2500f && sim.time > 600f) Say(Pick($"{TeamT(k.team)} are behind but {Name(k)} keeps them in it!", $"A big one for the side that's down - {Name(k)} on {Name(v)}."), 5);
@@ -100,6 +101,7 @@ namespace ClutchLeague
                     bool contested = false;
                     foreach (var en in sim.teams[1 - e.u1]) if (en.cid >= 0 && sim.time - e.y.hitBy[en.cid] < 3f) contested = true;
                     if (contested && e.x != null && e.x.hasSmite) Say(Pick($"STOLEN! {Name(e.x)} snatches the {nm} out from under them!", $"What a smite from {Name(e.x)} - the {nm} goes to {TeamT(e.u1)}!"), 9, 5f);
+                    else if (e.r > 0) Say(Pick($"{TeamT(e.u1)} take the {nm} and its {e.r:0} gold bounty - they're clawing back!", $"Bounty on the {nm} - {e.r:0} gold to {TeamT(e.u1)}. This game isn't over."), 7);
                     else if (nm == "Ancient Drake") Say($"{TeamT(e.u1)} take the Ancient Drake - every low-health target is an execute now!", 7);
                     else if (e.y.camp.def.kind == CampKind.Drake && sim.drakes[e.u1] == 4) Say($"That's the DRAKE SOUL for {TeamT(e.u1)}!", 7);
                     else if (e.y.camp.def.kind == CampKind.Colossus) Say(Pick($"{TeamT(e.u1)} secure the Colossus - here comes the push.", $"Colossus down for {TeamT(e.u1)}! Towers better watch out."), 6);
@@ -107,11 +109,15 @@ namespace ClutchLeague
                     break;
                 }
                 case Ev.TowerDown:
+                    if (e.r > 0) { Say(Pick($"{TeamT(e.u1)} take a tower AND its {e.r:0} gold bounty - the comeback is on!", $"Bounty claimed! {TeamT(e.u1)} get {e.r:0} extra gold for that tower."), 6); break; }
                     Say(Pick($"{TeamT(e.u1)} bring down a tower.", $"Another tower falls for {TeamT(e.u1)} - {sim.towersTaken[e.u1]} so far.", $"The tower crumbles, {TeamT(e.u1)} open up the map."), 4);
                     break;
                 case Ev.Recall:
                     if (e.x != null && e.x.hasTeleport && !Map.InFountain(e.x.pos, e.x.team))
                         Say(Pick($"{Name(e.x)} TELEPORTS in - top lane joins the party!", $"Here comes {Name(e.x)} on the Teleport!"), 6);
+                    break;
+                case Ev.Plate:
+                    if (e.v > 0 && e.u2 == 0 && sim.time > 60f) Say(Pick($"{TeamT(e.u1)} strip the last plate off that tower - good gold.", $"Every plate gone from that tower - {TeamT(e.u1)} cash in."), 3);
                     break;
                 case Ev.Objective:
                     if (e.x != null && e.x.camp != null && sim.time > 60f) Say(Pick($"The {e.x.camp.Name} is up - who wants it more?", $"{e.x.camp.Name} has spawned. Watch the river."), 3);

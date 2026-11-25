@@ -340,6 +340,8 @@ namespace ClutchLeague
             string s = "";
             if (sim.colossusT[t] > 0) s += "COLOSSUS " + Clock(sim.colossusT[t]);
             if (sim.ancientT[t] > 0) s += (s.Length > 0 ? "  ·  " : "") + "ANCIENT " + Clock(sim.ancientT[t]);
+            float ob = sim.ObjBounty(t);
+            if (ob > 0) s += (s.Length > 0 ? "  ·  " : "") + $"BOUNTY +{ob:0}";
             return s;
         }
 
@@ -465,7 +467,7 @@ namespace ClutchLeague
                     var victim = e.y; var killer = e.x;
                     if (killer != null) killsSoFar++;   // an execution isn't first blood
                     string k = killer != null ? killer.player.name : "Executed";
-                    Feed($"{U.Col(k, killer != null ? Side(killer.team) : U.Dim)} > {U.Col(victim.player.name, Side(victim.team))}");
+                    Feed($"{U.Col(k, killer != null ? Side(killer.team) : U.Dim)} > {U.Col(victim.player.name, Side(victim.team))}" + (e.r > 0 ? U.Col($"  SHUTDOWN +{e.r:0}", U.Accent) : ""));
                     if (killer == null) { }
                     else if (killsSoFar == 1) Banner("FIRST BLOOD", Side(1 - victim.team));
                     else if (sim.teams[victim.team].All(x => !x.alive)) Banner("ACE!", Side(1 - victim.team), 2f);
@@ -474,14 +476,14 @@ namespace ClutchLeague
                 }
                 case Ev.TowerDown:
                     Banner(e.u1 == my ? "TOWER DESTROYED" : "WE LOST A TOWER", Side(e.u1));
-                    Feed(U.Col((e.u1 == my ? League.Mine.tag : League.T(series.Opponent).tag) + " take a tower", Side(e.u1)));
+                    Feed(U.Col((e.u1 == my ? League.Mine.tag : League.T(series.Opponent).tag) + " take a tower", Side(e.u1)) + (e.r > 0 ? U.Col($"  BOUNTY +{e.r:0}", U.Accent) : ""));
                     break;
                 case Ev.CampDown:
                     if (e.y.camp.def.side == 2 && e.u1 >= 0)
                     {
                         string nm = e.y.camp.Name.ToUpper();
                         Banner(e.u1 == my ? nm + " SLAIN" : "THEY TOOK THE " + nm, Side(e.u1));
-                        Feed(U.Col((e.u1 == my ? League.Mine.tag : League.T(series.Opponent).tag) + " slay the " + e.y.camp.Name, Side(e.u1)));
+                        Feed(U.Col((e.u1 == my ? League.Mine.tag : League.T(series.Opponent).tag) + " slay the " + e.y.camp.Name, Side(e.u1)) + (e.r > 0 ? U.Col($"  BOUNTY +{e.r:0}", U.Accent) : ""));
                         if (e.y.camp.def.kind == CampKind.Colossus)
                         {
                             Feed(U.Col($"COLOSSUS BUFF ({(int)MatchSim.ColossusTime / 60}:{(int)MatchSim.ColossusTime % 60:00}): +{MatchSim.ColossusDamage * 100f:0}% damage, towers melt, empowered minions - they glow gold", MatchView.ColossusCol));
@@ -493,6 +495,10 @@ namespace ClutchLeague
                     break;
                 case Ev.Objective:
                     if (e.x != null && e.x.camp != null) Feed(U.Col(e.x.camp.Name + " has spawned", U.Accent));
+                    break;
+                case Ev.Plate:
+                    if (e.v > 0 && e.y != null)
+                        Feed(U.Col((e.u1 == my ? League.Mine.tag : League.T(series.Opponent).tag) + $" break a {(e.y.lane == 0 ? "top" : e.y.lane == 1 ? "mid" : "bot")} plate +{e.v:0}", Side(e.u1)));
                     break;
                 case Ev.Cast:
                     if (e.v > 0 && e.x != null && e.x.IsChamp) Feed(U.Col(e.x.player.name, Side(e.x.team)) + " " + U.Col(e.x.champ.ult.name, U.Accent));

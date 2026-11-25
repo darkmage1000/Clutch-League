@@ -59,6 +59,7 @@ namespace ClutchLeague
             public BeastRig beast;
             public UnityEngine.Rendering.SortingGroup group;
             public SpriteRenderer foot, baseSr, crystalSr, aura, bubble, orbitA, orbitB;
+            public SpriteRenderer[] plateTicks;   // outer towers: a gold tick on the health bar for each plate still on
             public Transform crystal;
             public Sprite rubble;
             public float crystalFlash, lastAtk = -99;
@@ -583,6 +584,7 @@ namespace ClutchLeague
                         // a champion kill on (or near) screen: punch in on it for a moment
                         if (e.y.IsChamp && OnScreen(e.y.pos) && zoomShown < 12f) { killPunch = 1.3f; if (camHold <= 0) camFocus = Vector2.Lerp(camFocus, e.y.pos, 0.5f); }
                         KillSting(e);
+                        if (e.r > 0) Number(e.a + Vector2.up * 0.9f, "SHUTDOWN +" + Mathf.RoundToInt(e.r), GoldCol, 0.75f);
                         onEvent?.Invoke(e);
                         break;
                     case Ev.Respawn:
@@ -596,11 +598,21 @@ namespace ClutchLeague
                         Ring(e.a, 0.5f, 7f, Color.white, 0.7f);
                         shake = Mathf.Max(shake, 0.8f);
                         Sfx.TowerDown();
+                        if (e.r > 0) Number(e.a + Vector2.up * 1.2f, "BOUNTY +" + Mathf.RoundToInt(e.r), GoldCol, 0.85f);
                         onEvent?.Invoke(e);
                         break;
                     case Ev.CampDown:
                         Burst(e.a, e.y.camp.def.side == 2 ? 40 : 10, new Color(0.9f, 0.8f, 0.4f), 0.3f, 5f);
                         if (e.y.camp.def.side == 2) { Ring(e.a, 0.5f, 7f, new Color(0.5f, 0.85f, 1f), 0.7f); Sfx.Relic(); Sfx.Roar(); shake = Mathf.Max(shake, 0.5f); }
+                        if (e.r > 0) Number(e.a + Vector2.up * 1.2f, "BOUNTY +" + Mathf.RoundToInt(e.r), GoldCol, 0.85f);
+                        onEvent?.Invoke(e);
+                        break;
+                    case Ev.Plate:
+                        // a plate breaks off an outer tower: stone chips and the gold it paid
+                        Burst(e.a + Vector2.up * 0.6f, 14, new Color(0.75f, 0.72f, 0.66f), 0.25f, 4f);
+                        Burst(e.a + Vector2.up * 0.6f, 8, GoldCol, 0.2f, 3f);
+                        if (e.v > 0) Number(e.a + Vector2.up * 0.5f, "PLATE +" + Mathf.RoundToInt(e.v), GoldCol, 0.6f);
+                        if (OnScreen(e.a)) Sfx.Buy();
                         onEvent?.Invoke(e);
                         break;
                     case Ev.Smite:
@@ -1016,6 +1028,23 @@ namespace ClutchLeague
             bool shielded = sim.Invulnerable(u);
             v.crystalSr.color = shielded ? new Color(0.75f, 0.75f, 0.8f) : Color.white;
             v.baseSr.color = v.hitFlash > 0 ? Color.Lerp(Color.white, new Color(1f, 0.6f, 0.6f), v.hitFlash / 0.12f) : Color.white;
+            // plates: ticks on the health bar where each remaining plate breaks
+            if (u.kind == Kind.Tower && u.tier == 0)
+            {
+                int on = sim.PlatesOn(u);
+                if (v.plateTicks == null && on > 0)
+                {
+                    v.plateTicks = new SpriteRenderer[MatchSim.PlateCount];
+                    for (int k = 0; k < v.plateTicks.Length; k++)
+                    {
+                        var tk = Sprite(U.Square, GoldCol, 53, v.t, "plate");
+                        tk.transform.localPosition = new Vector3(-v.barW / 2f + v.barW * (k + 1) / (MatchSim.PlateCount + 1f), v.barY, -0.01f);
+                        tk.transform.localScale = new Vector3(0.07f, 0.26f, 1);
+                        v.plateTicks[k] = tk;
+                    }
+                }
+                if (v.plateTicks != null) for (int k = 0; k < v.plateTicks.Length; k++) v.plateTicks[k].enabled = u.alive && k < on;
+            }
         }
 
         /// <summary>Shield bubble, buff aura, jungle-buff orbs, CC ring, rig pose for a champion.</summary>
@@ -1160,6 +1189,8 @@ namespace ClutchLeague
                 parts[i] = p;
             }
         }
+
+        static readonly Color GoldCol = new Color(1f, 0.82f, 0.3f);
 
         void Number(Vector2 at, string s, Color c, float size)
         {

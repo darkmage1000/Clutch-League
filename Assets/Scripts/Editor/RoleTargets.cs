@@ -16,6 +16,91 @@ namespace ClutchLeague.EditorTools
     /// </summary>
     public static class RoleTargets
     {
+        /// <summary>Comebacks (2026-11-25): how often the team behind on gold at 10:00 (by 1000+ / 2500+) still won,
+        /// game length, kills, towers, and the gold teams got from towers in the first 14 minutes.</summary>
+        public static string Comebacks(int n = 12, int seed = 6600)
+        {
+            var t = typeof(AiTest); var fl = BindingFlags.NonPublic | BindingFlags.Static;
+            var team = t.GetMethod("Team", fl); var rc = t.GetMethod("RandomComp", fl);
+            var rng = new System.Random(seed);
+            int behind1 = 0, won1 = 0, behind2 = 0, won2 = 0; float mins = 0, kills = 0, towers = 0, towers14 = 0; float plates = 0, bounty = 0, shut = 0;
+            for (int g = 0; g < n; g++)
+            {
+                var sim = new MatchSim(new[] { (List<PlayerData>)team.Invoke(null, new object[] { 78 }), (List<PlayerData>)team.Invoke(null, new object[] { 78 }) },
+                    new[] { (int[])rc.Invoke(null, new object[] { rng }), (int[])rc.Invoke(null, new object[] { rng }) }, seed + g);
+                sim.recordEvents = false;
+                float d10 = 0; bool snap = false, snap14 = false;
+                while (!sim.over && sim.time < MatchSim.TimeCap + 1)
+                {
+                    sim.Step();
+                    if (!snap && sim.time >= 600f) { snap = true; d10 = sim.TeamGold(0) - sim.TeamGold(1); }
+                    if (!snap14 && sim.time >= 840f) { snap14 = true; towers14 += sim.towersTaken[0] + sim.towersTaken[1]; }
+                }
+                mins += sim.time / 60f; kills += sim.score[0] + sim.score[1]; towers += sim.towersTaken[0] + sim.towersTaken[1];
+                plates += sim.platesTaken[0] + sim.platesTaken[1]; bounty += sim.bountyGold[0] + sim.bountyGold[1]; shut += sim.shutdowns[0] + sim.shutdowns[1];
+                if (!snap) continue;
+                int behind = d10 < 0 ? 0 : 1;
+                if (Mathf.Abs(d10) >= 1000f) { behind1++; if (sim.winner == behind) won1++; }
+                if (Mathf.Abs(d10) >= 2500f) { behind2++; if (sim.winner == behind) won2++; }
+            }
+            return $"{n} games, {mins / n:0.0} min, kills {kills / n:0.0}, towers {towers / n:0.0} ({towers14 / n:0.0} by 14:00) | behind 1000+ at 10:00 came back {(behind1 > 0 ? won1 * 100 / behind1 : 0)}% ({won1}/{behind1}), behind 2500+ {(behind2 > 0 ? won2 * 100 / behind2 : 0)}% ({won2}/{behind2}) | plates {plates / n:0.0}, bounty gold {bounty / n:0}, shutdowns {shut / n:0.0}";
+        }
+
+        /// <summary>
+        /// How much each lane decides games (2026-11-25, user: "mid still feels like it decides the game, feast and
+        /// famine"): for each position, how often the team whose player was ahead at 10:00 (gold) won, how big that
+        /// gap was, and before 10:00 who killed that position's players (by the killer's slot) and with how many helpers.
+        /// </summary>
+        public static string Lanes(int n = 12, int seed = 4100)
+        {
+            var t = typeof(AiTest); var fl = BindingFlags.NonPublic | BindingFlags.Static;
+            var team = t.GetMethod("Team", fl); var rc = t.GetMethod("RandomComp", fl);
+            var rng = new System.Random(seed);
+            string[] pos = { "TOP", "JG", "MID", "BOT", "SUP" };
+            var aheadWon = new int[5]; var decided = new int[5]; var gap = new float[5];
+            var killedBy = new int[5, 6]; var helpers = new float[5]; var earlyDeaths = new int[5];
+            MatchSim cur = null;
+            MatchSim.TestKill = (src, dst) =>
+            {
+                if (dst.kind != Kind.Champion || cur.time >= 600f) return;
+                earlyDeaths[dst.slot]++;
+                int ks = src != null && src.IsChamp ? src.slot : 5;
+                killedBy[dst.slot, ks]++;
+                int h = 0; foreach (var e in cur.teams[1 - dst.team]) if (e != src && cur.time - dst.hitBy[e.cid] < 8f) h++;
+                helpers[dst.slot] += h;
+            };
+            try
+            {
+                for (int g = 0; g < n; g++)
+                {
+                    var sim = new MatchSim(new[] { (List<PlayerData>)team.Invoke(null, new object[] { 78 }), (List<PlayerData>)team.Invoke(null, new object[] { 78 }) },
+                        new[] { (int[])rc.Invoke(null, new object[] { rng }), (int[])rc.Invoke(null, new object[] { rng }) }, seed + g);
+                    sim.recordEvents = false; cur = sim;
+                    var at10 = new float[5]; bool snap = false;
+                    while (!sim.over && sim.time < MatchSim.TimeCap + 1)
+                    {
+                        sim.Step();
+                        if (!snap && sim.time >= 600f) { snap = true; for (int s = 0; s < 5; s++) at10[s] = sim.teams[0][s].gold - sim.teams[1][s].gold; }
+                    }
+                    if (!snap) continue;
+                    for (int s = 0; s < 5; s++)
+                    {
+                        if (Mathf.Abs(at10[s]) < 150f) continue;
+                        decided[s]++; gap[s] += Mathf.Abs(at10[s]);
+                        if ((at10[s] > 0) == (sim.winner == 0)) aheadWon[s]++;
+                    }
+                }
+            }
+            finally { MatchSim.TestKill = null; }
+            var sb = new StringBuilder($"{n} even games\n");
+            for (int s = 0; s < 5; s++)
+            {
+                string by = string.Join(" ", Enumerable.Range(0, 6).Where(k => killedBy[s, k] > 0).Select(k => $"{(k < 5 ? pos[k] : "other")} {killedBy[s, k]}"));
+                sb.AppendLine($"{pos[s]}: ahead at 10 won {(decided[s] > 0 ? aheadWon[s] * 100 / decided[s] : 0)}% (avg gap {(decided[s] > 0 ? gap[s] / decided[s] : 0):0} gold) | deaths before 10: {earlyDeaths[s] / (2f * n):0.0} a player, killed by {by}, helpers per death {(earlyDeaths[s] > 0 ? helpers[s] / earlyDeaths[s] : 0):0.0}");
+            }
+            return sb.ToString();
+        }
+
         /// <summary>Drakes per game (2026-11-25, user: "rarely more than 2 drakes before the Ancient, then 2-3 Ancients"):
         /// drakes and Ancients taken, games with a soul, when the first soul and first Ancient fell.</summary>
         public static string Drakes(int n = 10, int seed = 4100)

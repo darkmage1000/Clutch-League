@@ -820,3 +820,48 @@ User: "ADC damage still sucks"; "caster doesn't need to say dead even game 20 se
   - Lane matchups, mastery on the pick (comfort 85+ / surprise under 40), season kills and assists, big fanbases (3000+), the youngest (18 or under) and veterans (28+), career MVPs (10+).
   - Never the same line twice a game (`casterSaid`).
   - "Dead even" only after 8:00; before that, an even game gets a player line instead.
+
+### Mid lane snowball, round 1 (2026-11-25)
+User: "mid lane still feels like it decides the game with feast and famine".
+- **Measured** with `RoleTargets.Lanes(n, seed)` (per position: the team ahead at 10:00 won N%, the average gap, early deaths by killer slot and helpers):
+  - Mid died 3.6 times a player before 10:00 (most), mostly to the enemy mid alone (30) and the jungler (22), plus 16 to towers / minions.
+  - Mid gap at 10:00 was 1544 gold.
+  - Of 87 early mid deaths, 74 happened while the victim was already in Retreat and the killer still had 77% health: poke wins the short lane (mages 16 of the mid-on-mid kills), then the low one is caught running.
+  - "Ahead at 10 won" is 70-90% for every lane - it tracks winning in general, so read the gaps and deaths instead.
+- **`Brain.LaneHarass` {1, 0.55, 1}:** mid's chance to poke in `Harass`.
+  - After: mid deaths before 10:00 3.6 -> 3.1, mid gap 1544 -> 1166 (now under bot and jungle).
+  - A stronger mid escape read (MidCaution 1.7) did not help (3.5) and was left at 1.25.
+- **Not done:** a comeback / bounty change for the lane that falls behind - the next lever if mid still decides games.
+
+### Comebacks and tower plates (2026-11-25)
+User: "a comeback mechanic can happen, like obj bounties and bounties on very fed members" / "put tower plates on so hitting towers is rewarding".
+- **Shutdown** (`MatchSim.Shutdown(u)`, on top of the 250 kill gold):
+  - `ShutdownPerKill` 100 per kill past the first in the victim's streak (`Unit.streak`, reset when they die), plus `ShutdownGoldShare` 0.15 of their gold above `ShutdownFedOver` 1.2 x the average champion (`avgGold`, refreshed each step).
+  - Capped at `ShutdownCap` 700; anything under 50 counts as 0. This replaces the old `40 x (kills - deaths)`.
+- **Team behind** (from `ObjBountyFrom` 1500 gold down):
+  - Each kill pays `KillBounty` = 6% of the gap (max 300).
+  - Each tower, drake or Colossus pays `ObjBounty` = 30% of the gap (max 1500), shared by the five (`PayObjBounty`; `bountyGold[]`).
+- **Death streaks and catch-up XP:**
+  - Kill and assist gold drops `DeathStreakCut` 15% for each death in a row past the first, to a floor of 45% (`Unit.dstreak`, reset by a kill or assist).
+  - Kills and assists on a higher-level champion give `CatchUpXp` +15% XP per level (max x1.6).
+- **Plates** (`Unit.plates`, outer towers only):
+  - `PlateCount` 4, each breaking at another fifth of the tower's health (`BreakPlates`, called from `Damage`).
+  - Each pays `PlateGold` 160, shared by enemy champions within 14 m (or the hitter).
+  - All plates come off unpaid at `PlatesUntil` 14:00. Use `PlatesOn(tw)` to read them. New event `Ev.Plate` (appended): `u2` = plates left, `v` = gold paid.
+- **AI:**
+  - `TeamCall.BountyRush`: a good caller whose team has a bounty sieges from 8:00 with even numbers and treats drakes as a rush (0.7).
+  - `TeamCall.BountyFocus` 0.5: fight focus and each player's target pick lean toward the enemy with the biggest shutdown (scaled by decision making).
+  - `Brain.PlateChase`: a smart laner hits a plated outer tower once their wave is up by one minion (was three), and against their laner at a 1.1 edge (was 1.25).
+- **Shown:**
+  - Feed: "SHUTDOWN +X" after a kill, "BOUNTY +X" on a tower or objective, "<TAG> break a mid plate +160".
+  - Caster lines for big shutdowns, bounty claims and the last plate.
+  - HUD buff line: "BOUNTY +X" while a team has one.
+  - Map: gold "PLATE +160" / "SHUTDOWN +X" / "BOUNTY +X" numbers, stone chips, and gold plate ticks on outer tower health bars.
+- **Measured** (`RoleTargets.Comebacks`, now also reporting plates, bounty gold and bounty kills; 48 games over seeds 6600 / 7700 / 8800 / 9900):
+  - Team 2500+ gold behind at 10:00 came back 16% (was 7%; 2 seeds only before).
+  - Team 1000+ behind: 18% (was 19%).
+  - About 12 plates a game, ~600 objective bounty gold, ~9 bounty kills.
+  - Skill still decides: Lv 85 v 70 73%, Lv 78 v 72 80% (22 / 20 games), Lv 90 v 60 100%.
+  - Role shares unchanged within noise.
+  - The first version (shutdown + objective bounty only, from 2000 behind) did nothing (11% / 8%). Most of the gain came from the kill bounty for the team behind.
+- **Limit:** games last ~15 min, so 10:00 is two thirds of the way through and there is little time to come back. Longer games (slower sieges or tougher inner towers) would be the next lever if comebacks still feel rare.

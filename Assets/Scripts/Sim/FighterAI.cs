@@ -13,6 +13,10 @@ namespace ClutchLeague
     public class TeamCall
     {
         public Unit caller, focus;
+        /// <summary>Comebacks (2026-11-25): good callers chase objectives while their team has a bounty on them, and
+        /// fight focus leans toward the enemy with the biggest shutdown (x up to 1 + BountyFocus at full bounty).</summary>
+        public static bool BountyRush = true;
+        public static float BountyFocus = 0.5f;
         public Plan plan = Plan.Lane;
         public Unit target;          // objective monster or structure
         public Vector2 rally;
@@ -197,6 +201,7 @@ namespace ClutchLeague
                     float reach = Mathf.Max(0, d - a.range) / a.move;
                     sc += Champions.Priority(e.champ.role) * (1f + 1.2f * (1f - e.HpPct)) / (1f + kt * 0.12f + reach * 0.8f);
                 }
+                if (BountyFocus > 0) sc *= 1f + BountyFocus * cd * s.Shutdown(e) / MatchSim.ShutdownCap;
                 sc *= 1f + (s.Rand - 0.5f) * Mathf.Lerp(0.9f, 0.05f, cd);
                 if (sc > bf) { bf = sc; focus = e; }
             }
@@ -362,7 +367,8 @@ namespace ClutchLeague
             bool early = m > 6f && m < 16f && mine >= theirs && s.Rand < eg;
             if (gpg.closing == 0) numbers = numbers && mine - theirs >= 2;                     // game plan: patient - only with a real edge
             else if (gpg.closing == 2) numbers = numbers || (mine - theirs >= 1 && m > 8f);     // close it fast
-            if (numbers || early || s.colossusT[team] > 20f || (m > groupAt && mine >= theirs) || (m > lateSiege && smart))
+            bool bounty = BountyRush && smart && s.ObjBounty(team) > 0;
+            if (numbers || early || s.colossusT[team] > 20f || (m > groupAt && mine >= theirs) || (m > lateSiege && smart) || (bounty && m > 8f && mine >= theirs))
             {
                 var tgt = SiegeTarget(s, team, out bool wave);
                 // a siege goes with a wave: without our minions there, only with the Colossus or three bodies up
@@ -379,6 +385,7 @@ namespace ClutchLeague
                 float rush = s.Strat(team, Strat.ObjectiveRush);
                 var gpo = s.plans[team];
                 if (gpo.objectives == 2) rush = Mathf.Max(rush, 0.8f);                                       // game plan: rush them
+                if (bounty) rush = Mathf.Max(rush, 0.7f);                                                      // behind: objectives pay a bounty
                 if (gpo.objectives == 0 && !big && m < 14f && EnemiesNear(s, team, c.def.pos, 22f) > 0) continue;   // skip early ones they can contest
                 if (colossus && m < 8f && smart && rush < 0.5f) continue;
                 if (smart && mine < theirs - (rush > 0.6f ? 1 : 0)) continue;
@@ -1658,6 +1665,7 @@ namespace ClutchLeague
                 float reach = Mathf.Max(0, dist - u.range) / u.move;
                 float val = Champions.Priority(e.champ.role) * (1f + 1.2f * (1f - e.HpPct));
                 float sc = val / (1f + killTime * 0.15f + reach * 0.8f);
+                if (TeamCall.BountyFocus > 0) sc *= 1f + TeamCall.BountyFocus * dec * s.Shutdown(e) / MatchSim.ShutdownCap;
                 if (e == Call.focus) sc *= 1f + 0.7f * tw;
                 if (e == target) sc *= 1f + 0.35f * dec;
                 if (Squishy && !u.Ranged)
@@ -1755,6 +1763,9 @@ namespace ClutchLeague
             }
             return front;
         }
+
+        /// <summary>Tower plates make an outer tower worth hitting sooner (see LaneTask).</summary>
+        public static bool PlateChase = true;
 
         void LaneTask()
         {
@@ -1890,7 +1901,11 @@ namespace ClutchLeague
             // our wave is tanking their tower and there's no last hit to take: hit the tower. A free lane always;
             // with their laner around only when we're winning the lane (healthy and stronger there)
             // (2026-11-24: only once their wave there is gone, or ours outnumbers it by 3+ and there's no last hit)
-            if ((DebugOff & 32) != 0 ? theirMinions == 0 : (theirMinions == 0 || (bs < 5f && ourMinions >= theirMinions + 3)))
+            // plates on it (2026-11-25): a smart laner goes for the tower once our wave outnumbers theirs by one, and
+            // with their laner there at a smaller edge
+            Unit ptw = s.towers[1 - u.team, lane, 0];
+            bool plated = PlateChase && Smart && ptw.alive && s.PlatesOn(ptw) > 0;
+            if ((DebugOff & 32) != 0 ? theirMinions == 0 : (theirMinions == 0 || (bs < 5f && ourMinions >= theirMinions + (plated ? 1 : 3))))
             {
                 Unit tw = null;
                 for (int tier = 0; tier < 2; tier++) { var t = s.towers[1 - u.team, lane, tier]; if (t.alive && !s.Invulnerable(t)) { tw = t; break; } }
@@ -1898,7 +1913,7 @@ namespace ClutchLeague
                 if (tw != null && (tw.pos - u.pos).sqrMagnitude < 12f * 12f && Npc.MinionCount(s, u.team, tw.pos, tw.range) >= 2
                     && (tw.npcTarget == null || tw.npcTarget.kind == Kind.Minion))
                 {
-                    bool winning = !laneOpp || ((DebugOff & 32) == 0 && u.HpPct > 0.45f && LocalBalanceNoTowers(10f) >= 1.25f);
+                    bool winning = !laneOpp || ((DebugOff & 32) == 0 && u.HpPct > 0.45f && LocalBalanceNoTowers(10f) >= (plated && tw == ptw ? 1.1f : 1.25f));
                     if (winning || (!Smart && theirMinions == 0))
                     {
                         target = tw;
@@ -2118,7 +2133,9 @@ namespace ClutchLeague
         public static float[] GankLaneW = { 1.1f, 0.9f, 1f };
         public static float TopRoamReach = 45f, TopRoamMul = 1.4f;
         public static float AdcCaution = 1.5f, MidCaution = 1.25f;
-        public static bool KiteInRange = true;   // marksmen kite round their target (PlanFightMovement)   // the ADC's / mid's escape read: time left in a fight it wants in hand, x this
+        public static bool KiteInRange = true;
+        /// <summary>How often each lane pokes (top, mid, bot) - mid lane fights were decided by poke (2026-11-25).</summary>
+        public static float[] LaneHarass = { 1f, 0.55f, 1f };   // marksmen kite round their target (PlanFightMovement)   // the ADC's / mid's escape read: time left in a fight it wants in hand, x this
         bool IsBotLaner => u.slot == 3 || u.slot == 4;
         static bool BotSlot(Unit x) => x.slot == 3 || x.slot == 4;
 
@@ -2207,7 +2224,7 @@ namespace ClutchLeague
             Unit opp = null;
             foreach (var e in near) if (e.brain.Lane == lane && (opp == null || (e.pos - u.pos).sqrMagnitude < (opp.pos - u.pos).sqrMagnitude)) opp = e;
             if (opp == null) return;
-            if (s.Rand > (0.25f + 0.5f * harass) * (1f + 0.4f * aggr)) return;
+            if (s.Rand > (0.25f + 0.5f * harass) * (1f + 0.4f * aggr) * LaneHarass[Mathf.Clamp(lane, 0, 2)]) return;   // role targets: mid pokes less
             float d = (opp.pos - u.pos).magnitude;
             bool good = true;
             if (s.Rand < harass)

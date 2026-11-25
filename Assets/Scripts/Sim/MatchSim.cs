@@ -110,6 +110,9 @@ namespace ClutchLeague
 
         // stats
         public int kills, deaths, assists, soloKills;   // solo kill = no teammate helped
+        public int streak;                               // kills since this champion last died (shutdown bounty)
+        public int dstreak;                              // deaths since this champion last took part in a kill (cheaper to kill)
+        public int plates;                               // outer towers: plates still on (each pays gold as it breaks)
         public float dmgDealt, dmgTaken, healing, shielding, ccTime, structDmg;
 
         public bool IsChamp => kind == Kind.Champion;
@@ -180,7 +183,7 @@ namespace ClutchLeague
         public Unit owner; public AbilityDef ab; public Vector2 at, dir; public float due;
     }
 
-    public enum Ev { Hit, Heal, Shield, Kill, Cast, Nova, Zone, Dash, Blink, Attack, Respawn, Start, End, Dodge, TowerDown, CampDown, Objective, Recall, LevelUp, ShotHit, Detonate, Ward, Sweep, Smite, Buy, Cone, Beam, Chain, Pulse, Status, Knock, Ping }
+    public enum Ev { Hit, Heal, Shield, Kill, Cast, Nova, Zone, Dash, Blink, Attack, Respawn, Start, End, Dodge, TowerDown, CampDown, Objective, Recall, LevelUp, ShotHit, Detonate, Ward, Sweep, Smite, Buy, Cone, Beam, Chain, Pulse, Status, Knock, Ping, Plate }
 
     public struct SimEvent
     {
@@ -210,6 +213,24 @@ namespace ClutchLeague
         public const int WaveMelee = 3, WaveRanged = 3;
         public const float MeleeGold = 15f, RangedGold = 11f, MeleeXp = 23f, RangedXp = 18f;
         /// <summary>Jungle camp rewards (not drake / colossus); kill XP and gold. Tunable for AiTest.Roles.</summary>
+        // ---- comebacks and tower plates (2026-11-25, user: "a comeback mechanic, like objective bounties and bounties
+        // on very fed members" / "tower plates so hitting towers is rewarding")
+        /// <summary>Shutdown: a champion on a kill streak (kills since they last died) or far richer than the game's
+        /// average is worth extra to whoever kills them: ShutdownPerKill per kill past the first, plus ShutdownGoldShare
+        /// of their gold above ShutdownFedOver x the average champion, capped at ShutdownCap.</summary>
+        public static float ShutdownPerKill = 100f, ShutdownGoldShare = 0.15f, ShutdownFedOver = 1.2f, ShutdownCap = 700f;
+        /// <summary>Objective bounty: a team ObjBountyFrom gold or more behind gets ObjBountyShare of the gap (at most
+        /// ObjBountyCap) shared out on top of the usual reward for each tower, drake or Colossus it takes.</summary>
+        public static float ObjBountyFrom = 1500f, ObjBountyShare = 0.3f, ObjBountyCap = 1500f;
+        /// <summary>Death streaks: a champion's kill (and assist) gold drops DeathStreakCut for each death in a row past
+        /// the first, to at least DeathStreakFloor. Catch-up XP: a kill or assist on a higher-level champion gives
+        /// CatchUpXp more per level of difference, at most CatchUpXpMax.</summary>
+        public static float KillBountyShare = 0.06f, KillBountyCap = 300f;
+        public static float DeathStreakCut = 0.15f, DeathStreakFloor = 0.45f, CatchUpXp = 0.15f, CatchUpXpMax = 1.6f;
+        /// <summary>Plates: outer towers carry PlateCount plates until PlatesUntil; each breaks at another 1 / (PlateCount + 1)
+        /// of the tower's health and pays PlateGold, shared by the enemy champions within PlateShare m.</summary>
+        public static int PlateCount = 4;
+        public static float PlateGold = 160f, PlatesUntil = 14 * 60f, PlateShare = 14f;
         public static float CampXpMul = 0.55f, CampGoldMul = 0.6f, KillXpMul = 1f, KillGoldMul = 1f;   // camps 0.7 / 0.75 since 2026-11-20 (junglers were out-levelling every laner), 0.55 / 0.6 since 2026-11-21 (a level-even jungler was the strongest duelist on the map)
         public const float MinionHpMul = 0.71f, MinionAdMul = 0.6f;   // total wave health and damage = the old 3 + 1
         /// <summary>Minion-on-minion damage x this (2026-11-24): at 1 a clashing minion was killable in one hit for ~1.2 s
@@ -295,6 +316,9 @@ namespace ClutchLeague
         public int[] score = new int[2];
         public int[] towersTaken = new int[2];
         public int[] drakes = new int[2];
+        public int[] platesTaken = new int[2];   // tower plates broken by each team
+        public float[] bountyGold = new float[2]; // objective bounty gold each team has claimed
+        public int[] shutdowns = new int[2];      // shutdown bounties each team has claimed
         public int[] drakesTaken = new int[2];   // every drake a team has slain (the Ancient Drake and any past the soul too); `drakes` is the stacking buff, max 4
         public float[] colossusT = new float[2];
         public float time;
@@ -351,7 +375,7 @@ namespace ClutchLeague
                     for (int tier = 0; tier < 2; tier++)
                     {
                         var tw = Structure(Kind.Tower, t, Map.TowerPos(l, t, tier));
-                        tw.lane = l; tw.tier = tier;
+                        tw.lane = l; tw.tier = tier; tw.plates = tier == 0 ? PlateCount : 0;
                         towers[t, l, tier] = tw;
                     }
                 cores[t] = Structure(Kind.Core, t, Map.Core(t));
@@ -443,6 +467,7 @@ namespace ClutchLeague
             if (over) return;
             time += Dt;
             bool flip = (stepCount++ & 1) == 1;
+            avgGold = (TeamGold(0) + TeamGold(1)) / 10f;
             if (time >= nextGoldSample) { nextGoldSample += GoldSampleEvery; goldDiff.Add(TeamGold(0) - TeamGold(1)); }
             if (time >= nextWave) { SpawnWaves(); nextWave += WaveEvery; }
             for (int t = 0; t < 2; t++)
@@ -960,6 +985,7 @@ namespace ClutchLeague
             }
             dst.hp -= dmg;
             dst.recentDamage += dmg;
+            if (dst.plates > 0 && dst.kind == Kind.Tower) BreakPlates(src, dst);
             // cheating death: back up at a quarter health instead
             if (dst.IsChamp && dst.hp <= 0 && dst.reviveT > 0)
             {
@@ -1085,6 +1111,7 @@ namespace ClutchLeague
                     var k = c.def.kind;
                     c.respawnAt = time + (k == CampKind.Small ? 75 : k == CampKind.Drake ? (c.elder ? 240f : DrakeRespawn) : k == CampKind.Colossus ? 240 : 120);
                     int team = src != null && src.team < 2 ? src.team : -1;
+                    float objBounty = 0;
                     if (team >= 0)
                     {
                         bool epic = k == CampKind.Drake || k == CampKind.Colossus;
@@ -1096,18 +1123,20 @@ namespace ClutchLeague
                         if (k == CampKind.Drake && c.elder) { ancientT[team] = AncientTime; foreach (var a in teams[team]) GiveGold(a, 120); }
                         else if (k == CampKind.Drake) { drakes[team] = Mathf.Min(4, drakes[team] + 1); foreach (var a in teams[team]) { GiveGold(a, 60); RefreshStats(a); } }
                         if (k == CampKind.Colossus) { colossusT[team] = ColossusTime; foreach (var a in teams[team]) GiveGold(a, 100); }
+                        if (epic) objBounty = PayObjBounty(team);
                         if (c.def.side == 2) { foreach (var a in teams[team]) a.brain.Mood(0.2f); foreach (var a in teams[1 - team]) a.brain.Mood(-0.12f); if (firstBigObj[team] < 0) firstBigObj[team] = time; }
                     }
-                    Emit(new SimEvent { type = Ev.CampDown, a = dst.pos, x = src, y = dst, u1 = team, v = (int)k });
+                    Emit(new SimEvent { type = Ev.CampDown, a = dst.pos, x = src, y = dst, u1 = team, v = (int)k, r = objBounty });
                     break;
                 }
                 case Kind.Tower:
                 {
                     int team = 1 - dst.team;
                     towersTaken[team]++;
+                    float tb = PayObjBounty(team);
                     foreach (var a in teams[team]) { GiveGold(a, 150); a.brain.Mood(0.15f); }
                     foreach (var a in teams[1 - team]) a.brain.Mood(-0.1f);
-                    Emit(new SimEvent { type = Ev.TowerDown, a = dst.pos, x = src, y = dst, u1 = team });
+                    Emit(new SimEvent { type = Ev.TowerDown, a = dst.pos, x = src, y = dst, u1 = team, r = tb });
                     break;
                 }
                 case Kind.Core:
@@ -1148,14 +1177,21 @@ namespace ClutchLeague
             // an execution (no enemy champion hit them in the last CreditWindow s) is a death, not a kill for the
             // other team (2026-11-24, user): no team kill, no bounty, no assists
             if (src != null) score[scorer]++;
-            float bounty = (250 + 40 * Mathf.Max(0, dst.kills - dst.deaths)) * KillGoldMul;
-            if (src != null) { src.kills++; GiveGold(src, bounty); GiveXp(src, (90 + 35 * dst.level) * KillXpMul); src.brain.Mood(0.35f); }
+            float shut = src != null ? Shutdown(dst) + KillBounty(scorer) : 0f;
+            // someone who keeps dying is worth less each time (they stop feeding the lead)
+            float cheap = Mathf.Max(DeathStreakFloor, 1f - DeathStreakCut * Mathf.Max(0, dst.dstreak - 1));
+            float bounty = (250 * cheap + shut) * KillGoldMul;
+            if (shut > 0) shutdowns[scorer]++;
+            dst.streak = 0; dst.dstreak++;
+            // catching up: a kill on someone higher level teaches more
+            float catchUp = src != null ? Mathf.Min(CatchUpXpMax, 1f + CatchUpXp * Mathf.Max(0, dst.level - src.level)) : 1f;
+            if (src != null) { src.kills++; src.streak++; src.dstreak = 0; GiveGold(src, bounty); GiveXp(src, (90 + 35 * dst.level) * KillXpMul * catchUp); src.brain.Mood(0.35f); }
             dst.brain.Mood(-0.45f);
             var helpers = src == null ? new List<Unit>() : teams[scorer].Where(e => e != src && time - dst.hitBy[e.cid] < CreditWindow).ToList();
             if (src != null && helpers.Count == 0) src.soloKills++;
             killLog.Add(new Vector3Int(Mathf.RoundToInt(time * 10f), src != null ? src.cid : -1, dst.cid));
-            foreach (var h in helpers) { h.assists++; GiveGold(h, 120f / Mathf.Max(1, helpers.Count) + 40); GiveXp(h, 50 + 20 * dst.level); h.brain.Mood(0.15f); }
-            Emit(new SimEvent { type = Ev.Kill, a = dst.pos, x = src, y = dst, u1 = src?.cid ?? -1, u2 = dst.cid });
+            foreach (var h in helpers) { h.assists++; h.dstreak = 0; GiveGold(h, (120f / Mathf.Max(1, helpers.Count) + 40) * cheap); GiveXp(h, (50 + 20 * dst.level) * Mathf.Min(CatchUpXpMax, 1f + CatchUpXp * Mathf.Max(0, dst.level - h.level))); h.brain.Mood(0.15f); }
+            Emit(new SimEvent { type = Ev.Kill, a = dst.pos, x = src, y = dst, u1 = src?.cid ?? -1, u2 = dst.cid, r = shut });
         }
 
         void ClearEffects(Unit u)
@@ -1360,6 +1396,64 @@ namespace ClutchLeague
         }
 
         public float TeamGold(int t) => teams[t].Sum(u => u.gold);
+
+        /// <summary>The extra gold on this champion's head right now (0 for most): kill streak + how far above the
+        /// game's average champion their gold is.</summary>
+        public float Shutdown(Unit u)
+        {
+            if (u == null || !u.IsChamp) return 0f;
+            float avg = avgGold;
+            float b = ShutdownPerKill * Mathf.Max(0, u.streak - 1) + ShutdownGoldShare * Mathf.Max(0f, u.gold - ShutdownFedOver * avg);
+            return b < 50f ? 0f : Mathf.Min(ShutdownCap, Mathf.Round(b / 10f) * 10f);
+        }
+
+        /// <summary>What this team gets (all of it, shared out) for its next tower, drake or Colossus: 0 unless it is
+        /// ObjBountyFrom or more gold behind.</summary>
+        public float ObjBounty(int team)
+        {
+            float gap = TeamGold(1 - team) - TeamGold(team);
+            if (gap < ObjBountyFrom) return 0f;
+            return Mathf.Min(ObjBountyCap, Mathf.Round(gap * ObjBountyShare / 50f) * 50f);
+        }
+
+        float avgGold;   // the average champion's gold this tick (Shutdown)
+
+        /// <summary>Plates still on this tower (none after PlatesUntil).</summary>
+        public int PlatesOn(Unit tw) => time < PlatesUntil ? tw.plates : 0;
+
+        /// <summary>A kill by a team ObjBountyFrom or more gold behind pays KillBountyShare of the gap on top (at most KillBountyCap).</summary>
+        public float KillBounty(int team)
+        {
+            float gap = TeamGold(1 - team) - TeamGold(team);
+            if (gap < ObjBountyFrom) return 0f;
+            return Mathf.Min(KillBountyCap, Mathf.Round(gap * KillBountyShare / 10f) * 10f);
+        }
+
+        float PayObjBounty(int team)
+        {
+            float b = ObjBounty(team);
+            if (b <= 0) return 0f;
+            foreach (var a in teams[team]) GiveGold(a, b / teams[team].Count);
+            bountyGold[team] += b;
+            return b;
+        }
+
+        /// <summary>Plates fall as an outer tower loses health (and all at once at PlatesUntil, for nothing).</summary>
+        void BreakPlates(Unit src, Unit tw)
+        {
+            if (time >= PlatesUntil) { tw.plates = 0; return; }
+            int left = Mathf.Max(0, Mathf.CeilToInt(tw.hp / tw.maxHp * (PlateCount + 1)) - 1);
+            int team = 1 - tw.team;
+            while (tw.plates > left)
+            {
+                tw.plates--;
+                platesTaken[team]++;
+                var near = teams[team].Where(a => a.alive && (a.pos - tw.pos).sqrMagnitude < PlateShare * PlateShare).ToList();
+                if (near.Count == 0 && src != null && src.IsChamp) near.Add(src);
+                foreach (var a in near) GiveGold(a, PlateGold / near.Count);
+                Emit(new SimEvent { type = Ev.Plate, a = tw.pos, x = src, y = tw, u1 = team, u2 = tw.plates, v = near.Count > 0 ? PlateGold : 0 });
+            }
+        }
 
         /// <summary>The raw performance number behind MVP and game scores.</summary>
         public float RawScore(Unit u) => u.kills * 3 + u.assists * 1.5f - u.deaths * 1.5f + u.dmgDealt / 1500f + (u.healing + u.shielding) / 1200f
