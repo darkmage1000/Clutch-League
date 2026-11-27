@@ -18,7 +18,7 @@ namespace ClutchLeague
             string dim = U.Hex(U.Dim);
             var veil = U.Box(popup, new Color(0, 0, 0, 0.75f), U.Square, "Dim"); veil.rectTransform.Fill(); veil.raycastTarget = true;
             veil.gameObject.AddComponent<Button>().onClick.AddListener(() => U.Clear(popup));
-            var box = U.Box(popup, U.Panel2); box.raycastTarget = true; box.rectTransform.At(0.5f, 0.5f, 0, 0, 1640, 960);
+            var box = U.Box(popup, U.Panel2); box.raycastTarget = true; box.rectTransform.At(0.5f, 0.5f, 0, 0, 1640, 1040);
             var bt = box.transform;
 
             bool champFocus = p.focus < 0 || p.focus >= PlayerData.StatCount;
@@ -62,14 +62,42 @@ namespace ClutchLeague
                 $"Coloured edge = the position's own stats.{(maxed.Count > 0 ? "  At their ceiling (not offered): " + string.Join(", ", maxed) + "." : "")}";
             var sn = U.Label(bt, stNote, 20, U.Dim, TextAnchor.UpperLeft); sn.rectTransform.At(0, 1, 40, -320, 1560, 28, 0, 1);
 
-            // ---- champion practice: champions of their position below 100, best first
+            // ---- mastered now (2026-11-27, user: "show my roster's current mastered champs on the training screen so i
+            // know if i should let them train a new one"): every champion at the line, any role, and which one slips first
             int mastered = p.MasteredCount();
-            var ch = U.Label(bt, "CHAMPION PRACTICE", 24, U.Accent, TextAnchor.UpperLeft, FontStyle.Bold); ch.rectTransform.At(0, 1, 40, -366, 600, 32, 0, 1);
-            var cn = U.Label(bt, $"Mastery +2.5 per point (x1.5 if it suits them) · up to {PlayerData.MaxMastered} mastered ({PlayerData.MasterLine}+) at once, {mastered} now",
+            var masteredList = Enumerable.Range(0, p.mastery.Length).Where(c => p.mastery[c] >= PlayerData.MasterLine).OrderByDescending(c => p.mastery[c]).ToList();
+            int slips = masteredList.Count >= PlayerData.MaxMastered ? masteredList[masteredList.Count - 1] : -1;
+            var mh = U.Label(bt, $"MASTERED  <size=22>{mastered} of {PlayerData.MaxMastered}</size>", 24, U.Accent, TextAnchor.UpperLeft, FontStyle.Bold);
+            mh.rectTransform.At(0, 1, 40, -366, 300, 32, 0, 1);
+            string verdict = mastered < PlayerData.MaxMastered
+                ? U.Col($"{PlayerData.MaxMastered - mastered} free: a new champion can reach {PlayerData.MasterLine} at no cost", U.Good)
+                : U.Col($"Full: taking a new champion to {PlayerData.MasterLine} drops {Champions.Get(slips).name} to {PlayerData.MasterLine - 1}", U.Accent);
+            var mv = U.Label(bt, verdict, 20, U.Text, TextAnchor.UpperLeft); mv.rectTransform.At(0, 1, 40, -402, 300, 66, 0, 1); U.Fit(mv, 14);
+            for (int k = 0; k < PlayerData.MaxMastered; k++)
+            {
+                var chip = U.Box(bt, U.Btn); chip.rectTransform.At(0, 1, 360 + k * 410, -362, 396, 96, 0, 1);
+                if (k >= masteredList.Count)
+                {
+                    var free = U.Label(chip.transform, "open slot", 22, U.Dim, TextAnchor.MiddleCenter); free.rectTransform.Fill();
+                    continue;
+                }
+                int c = masteredList[k]; var cd = Champions.Get(c);
+                U.Portrait(chip.transform, cd, 72).rectTransform.At(0, 0.5f, 12, 0, 72, 72, 0, 0.5f);
+                bool focusOn = champFocus && p.focusChamp == c;
+                string note = c == slips ? U.Col("slips first", U.Accent) : focusOn ? U.Col("training now", U.Good) : "";
+                if (!cd.Plays(p.position)) note += (note.Length > 0 ? " · " : "") + U.Col("off-role", U.Dim);
+                var cl = U.Label(chip.transform, $"<b>{cd.name}</b>  {U.Col(p.mastery[c].ToString(), U.Good)}\n<size=18>{note}</size>", 24, U.Text, TextAnchor.MiddleLeft);
+                cl.rectTransform.Fill(96, 6, 8, 6);
+                U.Fit(cl, 15);
+            }
+
+            // ---- champion practice: champions of their position below 100, best first
+            var ch = U.Label(bt, "CHAMPION PRACTICE", 24, U.Accent, TextAnchor.UpperLeft, FontStyle.Bold); ch.rectTransform.At(0, 1, 40, -476, 600, 32, 0, 1);
+            var cn = U.Label(bt, $"Mastery +2.5 per point (x1.5 if it suits them) · up to {PlayerData.MaxMastered} mastered ({PlayerData.MasterLine}+) at once",
                 20, U.Dim, TextAnchor.UpperLeft);
-            cn.rectTransform.At(0, 1, 360, -370, 1240, 28, 0, 1);
+            cn.rectTransform.At(0, 1, 360, -480, 1240, 28, 0, 1);
             var list = U.Scroll(bt, out var sr, 10);
-            ((RectTransform)sr.transform).Fill(36, 30, 36, 410);
+            ((RectTransform)sr.transform).Fill(36, 30, 36, 520);
             var champs = Enumerable.Range(0, Champions.Count).Where(c => Growth.ChampHelps(p, c)).OrderByDescending(c => p.mastery[c]).ToList();
             const int perRow = 9;
             for (int r0 = 0; r0 < champs.Count; r0 += perRow)
@@ -86,7 +114,7 @@ namespace ClutchLeague
                     string extra = p.Prefers(cd) ? U.Col("suits", on ? U.Bg : U.Good)
                                  : "";
                     // practising a fourth champion up to the line pushes the weakest mastered one under it
-                    if (mastered >= PlayerData.MaxMastered && ms < PlayerData.MasterLine) extra += (extra.Length > 0 ? " · " : "") + U.Col("bumps one", on ? U.Bg : U.Accent);
+                    if (slips >= 0 && ms < PlayerData.MasterLine) extra += (extra.Length > 0 ? " · " : "") + U.Col("bumps " + Champions.Get(slips).name, on ? U.Bg : U.Accent);
                     bl.text = $"<b>{cd.name}</b>\n{U.Col(ms.ToString(), on ? U.Bg : ms >= PlayerData.MasterLine ? U.Good : ms >= 50 ? U.Accent : U.Dim)}{(extra.Length > 0 ? "  <size=15>" + extra + "</size>" : "")}";
                     bl.alignment = TextAnchor.LowerCenter; bl.lineSpacing = 0.9f;
                     bl.rectTransform.Fill(4, 6, 4, 76);

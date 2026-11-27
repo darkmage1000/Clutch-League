@@ -403,6 +403,11 @@ namespace ClutchLeague
         public float Rand => (float)rng.NextDouble();
         public float Range(float a, float b) => a + Rand * (b - a);
         public float Minutes => time / 60f;
+        /// <summary>Early lanes are less bloody (2026-11-27, user: "less blood - every touch shouldn't lead to death"):
+        /// champion-on-champion damage starts at EarlyChampDamage and reaches full at EarlyDamageUntil minutes. Before it,
+        /// 40% of lane deaths came within 3 s of the first hit.</summary>
+        public static float EarlyChampDamage = 0.65f, EarlyDamageUntil = 14f;
+        public float ChampDamageMul => Mathf.Lerp(EarlyChampDamage, 1f, Minutes / EarlyDamageUntil);
 
         public void Emit(SimEvent e) { if (recordEvents) events.Add(e); }
 
@@ -969,6 +974,7 @@ namespace ClutchLeague
                 mul *= TowerVsChamp * (1f + src.ramp) * (1f + 0.03f * Minutes);
             }
             if (dst.IsStructure && src != null && src.IsChamp) mul *= ChampVsTower;
+            if (dst.IsChamp && src != null && src.IsChamp) mul *= ChampDamageMul;
             float dmg = raw * mul;
             // a mark: the marker's next hit on it detonates for extra
             if (src != null && dst.markT > 0 && dst.markBy == src && ab != BurnHit)

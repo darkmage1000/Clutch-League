@@ -154,6 +154,7 @@ namespace ClutchLeague
             callTarget = null;
         }
 
+        public static bool MidFarmsEarlyDrake = true;
         public bool InPlan(MatchSim s, Unit u)
         {
             if (plan == Plan.Lane || !u.alive) return false;
@@ -167,7 +168,15 @@ namespace ClutchLeague
             if (gp.oneThreeOne && s.Minutes > 14f && (u.slot == 0 || u.slot == 3) && plan == Plan.Siege) return false;
             if (!TestClassic && followers.Count > 0 && !followers.Contains(u)) return false;   // voted no: playing their own game
             if (plan == Plan.Objective && s.Minutes < 9f && target != null && target.camp != null && target.camp.def.kind == CampKind.Drake)
-                return u.slot != 0;                           // top stays in lane for an early drake
+            {
+                if (u.slot == 0) return false;                // top stays in lane for an early drake
+                // mid stays and farms unless they come to contest it (2026-11-27: mid spent 14-16% of the first 10 min
+                // on early drake calls and lost that much of its wave)
+                // mid and the marksman go only when it's contested or their wave is pushed up (nothing to lose by leaving)
+                if (MidFarmsEarlyDrake && (u.slot == 2 || u.slot == 3) && !(target.camp.elder || s.drakes[u.team] == 3)
+                    && EnemiesNear(s, u.team, target.camp.def.pos, 22f) < 2 && !u.brain.WavePushed()) return false;
+                return true;
+            }
             // split push: the top laner keeps a side lane pushed while the team plays elsewhere
             if (u.slot == 0 && plan != Plan.Defend && s.Minutes > 10f && s.Rand < 0.9f && s.Strat(u.team, Strat.SplitPush) > s.Rand * 0.5f) return false;
             return true;
@@ -828,7 +837,11 @@ namespace ClutchLeague
         bool Squishy => u.champ.role == Role.Assassin || u.champ.role == Role.Marksman || u.champ.role == Role.Mage || (u.champ.role == Role.Support && u.champ.Ranged);
         TeamCall Call => s.calls[u.team];
         GamePlan GP => s.plans[u.team];
-        float MyHit(Unit t) => u.ad * 100f / (100f + t.armor);
+        /// <summary>What one basic attack does to t. (2026-11-27 fix: mages' attacks deal MageAutoMul to everything, minions
+        /// included, but this used to read full damage - mid mages swung for last hits that left the minion alive, and their
+        /// own minions took 15-17% of mid's wave.)</summary>
+        float MyHit(Unit t) => u.ad * 100f / (100f + t.armor) * (MageHitFix && u.IsChamp && u.champ.role == Role.Mage ? MatchSim.MageAutoMul : 1f);
+        public static bool MageHitFix = true;
 
         /// <summary>Junglers leave a near-dead champion to the laner who is hitting it (pro teams feed kills to carries).</summary>
         public static bool LeaveKills = true;
@@ -1092,7 +1105,7 @@ namespace ClutchLeague
                 }
                 if (recallWalk && !Map.InFountain(u.pos, u.team))
                 {
-                    if (near.Count > 0) { recallWalk = false; mode = Mode.Retreat; }
+                    if (near.Count > 0) { recallWalk = false; NoteRetreat(3); mode = Mode.Retreat; }
                     else
                     {
                         target = null;
@@ -1115,7 +1128,7 @@ namespace ClutchLeague
             // a gank counts the teammates converging on it, not just who's already here
             float bal = LocalBalance(GankTarget != null ? 15f : 10f);
             float lowLine = Mathf.Lerp(0.06f, 0.3f, dec) - 0.05f * aggr;
-            if (mode != Mode.Retreat && u.HpPct < lowLine && (bal < 1.3f || !Smart) && near.Count > 0) mode = Mode.Retreat;
+            if (mode != Mode.Retreat && u.HpPct < lowLine && (bal < 1.3f || !Smart) && near.Count > 0) { NoteRetreat(0); mode = Mode.Retreat; }
             // reading the fight: at the rate we're being hit, how long have we got? A good player leaves with a few
             // seconds in hand unless he's about to finish someone; a weak one stays until it's too late
             inDanger = false;
@@ -1128,7 +1141,16 @@ namespace ClutchLeague
                 // a monster on us (2026-11-25): the same read; stay only to finish it off
                 if (near.Count == 0) finishing = monsterOn.HpPct < 0.12f;
                 inDanger = left < warn && u.HpPct < (u.slot == 3 ? 0.8f : 0.7f) && !finishing && (bal < 2f || near.Count == 0);
-                if (inDanger && mode != Mode.Retreat && mode != Mode.Recall) { mode = Mode.Retreat; Escapes++; }
+                if (inDanger && mode != Mode.Retreat && mode != Mode.Recall) { NoteRetreat(1); mode = Mode.Retreat; Escapes++; }
+                // trading out (2026-11-27, user: "every touch shouldn't lead to death"): in the lane phase a laner losing
+                // the exchange - under TradeOutHp and TradeOutGap below the healthiest enemy here - leaves before it becomes
+                // a chase (78% of lane deaths were players who started running at ~33% health)
+                if (CalmLanes && !inDanger && !finishing && mode == Mode.Fight && near.Count > 0 && !IsJungler && Call.plan == Plan.Lane
+                    && s.Minutes < TradeOutMins && u.HpPct < TradeOutHp && (Smart || s.Rand < 0.5f))
+                {
+                    float top = 0f; foreach (var e in near) top = Mathf.Max(top, e.HpPct);
+                    if (top - u.HpPct > TradeOutGap) { inDanger = true; NoteRetreat(1); mode = Mode.Retreat; Escapes++; TradeOuts++; }
+                }
             }
             // backed off to our own tower with health to spare: turn round - whoever followed us in is the one in trouble
             if (mode == Mode.Retreat && near.Count > 0 && (DebugOff & 128) == 0 && !inDanger && u.HpPct > Mathf.Max(lowLine + 0.12f, 0.3f)
@@ -1191,12 +1213,32 @@ namespace ClutchLeague
             }
             if (near.Count > 0 && Smart)
             {
-                // outnumbered: back off toward our tower, keep farming only where it's safe
+                // outnumbered: back off toward our tower, keep farming only where it's safe.
+                // (2026-11-27, user: "retreat, farm, retreat, farm - why are they so scared of farming") This used to be any
+                // power read under 0.75 - a 1v1 laner at 70% health against a full one counted as outnumbered and ran to
+                // the tower and back 50-80 times every 10 minutes (1.2 s each, mostly untouched). Now (CalmLanes):
+                //  - more of them than us here and weaker (BackOffBal): a real retreat, held BackOffHold s;
+                //  - even numbers but far weaker (OutpoweredBal, e.g. low on health): no retreat - LaneTask farms from
+                //    GiveGroundBack m further back for GiveGroundHold s, still taking last hits;
+                //  - and for GiveGroundHold s after either, the laner keeps that distance (no walking straight back in).
                 var ownTower = NearestOwnTower();
-                if (ownTower != null && (ownTower.pos - u.pos).sqrMagnitude > 25f && bal < 0.75f)
+                int ours = 0; foreach (var a in s.Allies(u)) if (a.alive && (a.pos - u.pos).sqrMagnitude < 100f) ours++;
+                bool far = ownTower != null && (ownTower.pos - u.pos).sqrMagnitude > 25f;
+                if (!CalmLanes)
                 {
-                    mode = Mode.Retreat; goal = ownTower.pos + (Map.Core(u.team) - ownTower.pos).normalized * 2.5f; target = null;
+                    if (far && bal < 0.75f) { NoteRetreat(2); mode = Mode.Retreat; goal = ownTower.pos + (Map.Core(u.team) - ownTower.pos).normalized * 2.5f; target = null; return; }
+                }
+                else if (far && ((Threats() > ours && bal < BackOffBal) || (bal < LowBackOffBal && u.HpPct < LowBackOff) || s.time < backOffUntil))
+                {
+                    if (s.time >= backOffUntil) backOffUntil = s.time + BackOffHold;
+                    giveGroundUntil = s.time + BackOffHold + GiveGroundHold;
+                    NoteRetreat(Threats() > ours ? 2 : 4); mode = Mode.Retreat; goal = ownTower.pos + (Map.Core(u.team) - ownTower.pos).normalized * 2.5f; target = null;
                     return;
+                }
+                else if (bal < OutpoweredBal)
+                {
+                    if (s.time >= giveGroundUntil) NoteRetreat(4);
+                    giveGroundUntil = s.time + GiveGroundHold;
                 }
             }
 
@@ -1294,6 +1336,46 @@ namespace ClutchLeague
             Unit b = null; float bd = float.MaxValue;
             foreach (var e in list) { float d = (e.pos - u.pos).sqrMagnitude; if (d < bd) { bd = d; b = e; } }
             return b;
+        }
+
+        /// <summary>(tests) why players start retreating, by slot: 0 low health, 1 the danger read, 2 outnumbered, 3 a walk
+        /// home met someone. RetreatNoHit = the same, when no enemy champion had hit them in the last 3 s.</summary>
+        public static int[,] RetreatWhy = new int[5, 5], RetreatNoHit = new int[5, 5];   // reason 4 = outpowered (even numbers)
+        /// <summary>Calm lanes (2026-11-27, see the outnumbered back-off in Act): off = the old any-power-under-0.75 rule.</summary>
+        public static bool CalmLanes = true;
+        public static float BackOffBal = 0.75f, OutpoweredBal = 0.75f, BackOffHold = 2.5f, GiveGroundHold = 4f, GiveGroundBack = 4f, LowBackOff = 0.5f, LowBackOffBal = 0.45f;
+        float backOffUntil, giveGroundUntil;
+
+        /// <summary>Enemy champions here that are actually coming at us: within ThreatClose m, targeting us, or hit us in
+        /// the last 3 s (not one walking past at the edge of sight).</summary>
+        int Threats()
+        {
+            int n = 0;
+            foreach (var e in near)
+            {
+                Vector2 to = u.pos - e.pos;
+                bool coming = Vector2.Dot(e.vel, to.normalized) > ThreatApproach;   // running at us (a gank on its way)
+                if (to.sqrMagnitude < ThreatClose * ThreatClose || coming || e.brain.target == u || s.time - u.hitBy[e.cid] < 3f) n++;
+            }
+            return n;
+        }
+        public static float ThreatClose = 7f, ThreatApproach = 2f, GiveGroundReach = 0.7f;
+        public static float TradeOutHp = 0.5f, TradeOutGap = 0.15f, TradeOutMins = 14f, LaneStayBar = 1.15f, LaneFightMins = 12f;
+        public static int TradeOuts;
+        /// <summary>The furthest this champion can hit from: its attack or its basic skills.</summary>
+        static float Reach(Unit e)
+        {
+            float r = e.range;
+            if (e.champ != null) { if (e.champ.skill != null) r = Mathf.Max(r, e.champ.skill.range); if (e.champ.skill2 != null) r = Mathf.Max(r, e.champ.skill2.range); }
+            return r;
+        }
+        void NoteRetreat(int why)
+        {
+            if (mode == Mode.Retreat) return;
+            RetreatWhy[u.slot, why]++;
+            bool hit = false;
+            foreach (var e in s.EnemyChamps(u)) if (e.cid >= 0 && s.time - u.hitBy[e.cid] < 3f) hit = true;
+            if (!hit) RetreatNoHit[u.slot, why]++;
         }
 
         Vector2 SafePoint()
@@ -1508,7 +1590,7 @@ namespace ClutchLeague
             float burst = Burst(u, e);
             foreach (var a in s.Allies(u))
                 if (a != u && a.alive && (a.pos - e.pos).sqrMagnitude < 36f) burst += Burst(a, e) * 0.75f;
-            return burst >= e.hp + e.shield || e.HpPct < 0.2f;
+            return burst * s.ChampDamageMul >= e.hp + e.shield || e.HpPct < 0.2f;
         }
 
         static float Burst(Unit a, Unit e)
@@ -1621,7 +1703,11 @@ namespace ClutchLeague
             if (laning)
             {
                 // laning is farm first: fight back when someone commits to us (weak players also pick fights)
-                if (mode == Mode.Fight && seen >= 0.85f * style) { why = "lane, see it through"; return true; }   // already committed: see it through
+                // already committed: see it through. (2026-11-27, user: "no farming, just waiting for kills") In the lane phase
+                // a lane fight only goes on while we're clearly ahead (LaneStayBar) - otherwise an answer to a trade is a
+                // short exchange and both go back to farming, instead of both staying in at even odds until one dies.
+                float stay = CalmLanes && s.Minutes < LaneFightMins ? LaneStayBar : 0.85f;
+                if (mode == Mode.Fight && seen >= stay * style) { why = "lane, see it through"; return true; }
                 if (!attacked && Smart) return false;
                 why = attacked ? "lane, hit back" : "lane, weak pick";
                 return seen >= (attacked ? 0.95f : 1.3f * Calm) * style;
@@ -1744,6 +1830,14 @@ namespace ClutchLeague
 
         // ================================================================ LANING
         /// <summary>The front of our wave in this lane (or our outermost tower when there is no wave).</summary>
+        /// <summary>Our wave in this player's lane is past the middle, toward their side: leaving the lane costs no farm.</summary>
+        public bool WavePushed()
+        {
+            int lane = Lane; if (lane < 0 || lane > 2) return true;
+            WaveFront(lane, out float prog);
+            return prog > Map.LaneLength[lane] * 0.55f;
+        }
+
         Vector2 WaveFront(int lane, out float prog)
         {
             prog = -1; Vector2 front = Vector2.zero;
@@ -1789,6 +1883,8 @@ namespace ClutchLeague
             // a bot duo that's winning the 2v2 stands up in the lane and zones; one that isn't keeps its distance
             if (DuoLanes && IsBotLaner && opp != null && laneEdge >= 1.1f) back -= 1.2f;
             back += GP.lanes == 0 ? 1.4f : GP.lanes == 2 ? -1.2f : 0f;      // game plan: safe / aggressive lanes
+            // just backed off / weaker here: farm from further back - past the reach of their longest skill
+            if (CalmLanes && s.time < giveGroundUntil) back += GiveGroundBack + (opp != null ? Mathf.Max(0f, Reach(opp) - u.range) * GiveGroundReach : 0f);
             goal = Map.Along(lane, u.team, Mathf.Max(0, prog - back));
             // our bot partner just went in on one of theirs: go with them (a 2v2 trade, not a 1v1 while we watch) -
             // after taking a last hit that's right there

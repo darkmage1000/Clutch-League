@@ -865,3 +865,92 @@ User: "a comeback mechanic can happen, like obj bounties and bounties on very fe
   - Role shares unchanged within noise.
   - The first version (shutdown + objective bounty only, from 2000 behind) did nothing (11% / 8%). Most of the gain came from the kill bounty for the team behind.
 - **Limit:** games last ~15 min, so 10:00 is two thirds of the way through and there is little time to come back. Longer games (slower sieges or tougher inner towers) would be the next lever if comebacks still feel rare.
+
+### Mastered champions on the training screen (2026-11-27)
+User: "show my roster's current mastered champs on the training screen so i know if i should let them train a new one".
+- **MASTERED strip** in `TrainingPicker.OpenTraining`: "MASTERED n of 3" sits between the stats and CHAMPION PRACTICE.
+  - It shows every champion at 75+ of any role, as a portrait chip with its mastery.
+  - Chips are marked "training now", "slips first" (the weakest, when all three places are taken) and "off-role".
+  - Empty places read "open slot".
+- **Verdict line:** "n free: a new champion can reach 75 at no cost", or "Full: taking a new champion to 75 drops X to 74" (the `KeepMasteryCap` rule).
+- **Practice buttons** name the champion that would drop ("bumps Kord"), not "bumps one".
+- The popup is 1040 tall (was 960). Pictures: `Previews/Previews/Training/mastered_*.png`.
+
+### Follow a player while watching (2026-11-27)
+User: "let me tap a player in watch mode and keep the focus on them".
+- **Start following** (`View/MatchView.Follow.cs`): tap a champion on the map, or tap their player card or full-screen side-panel row (`UI/TapTarget.cs`, a tap handler that isn't a Button so cards keep the HUD opacity).
+- **What following does:**
+  - `MatchView.followed` holds the champion.
+  - The director keeps `camFocus` on them every frame, with a faster ease (6 instead of 3), through fights, deaths and respawns.
+  - Zoom still works round them, capped at `ViewSize`, so FULL SCREEN comes in close.
+- **What shows:**
+  - A pulsing gold ring under their feet, inside their sorting group.
+  - A gold outline on their card (`Card.sel`) and a bigger minimap dot.
+  - A gold FOLLOWING <player> (<champion>) chip just above the caster line, with "back in Ns" while they're dead.
+- **Stop following:** tap them again, tap the chip, or tap the minimap (`LookAt` clears `followed`).
+- **How a map tap counts:** it must start and end on the map, not on anything that takes taps (`OverUi`: Selectable, pointer-down / click / drag handlers). It must move less than 30 px at 1080p. It picks the nearest champion you can see within `FollowTapReach` 1.7 (more when zoomed out), measured at the feet or the body.
+- **Checked in the editor:** following, tapping again to release, minimap release, the card counts as HUD, open map doesn't. Pictures: `Previews/Previews/Follow/*.png`.
+
+### Calm lanes: no more retreat / farm flicker (2026-11-27)
+User: "retreat, farm, retreat, farm, fast swaps for a long duration in lane when they aren't even getting ganked or harassed... step up to farm, harass when possible, go for kills when possible".
+- **Measured** with `RoleTargets.Retreats(n, seed)`:
+  - Plays 12 minutes of n games. Per position from 1:30: share of lane time in Retreat, share spent healthy (60%+) and untouched (no champion hit for 3 s), retreats started per 10 min by reason, average retreat length, cs at 10.
+  - Reasons are logged by `Brain.NoteRetreat` into `RetreatWhy` / `RetreatNoHit`: 0 low health, 1 danger read, 2 outnumbered, 3 walk home met someone, 4 outpowered.
+- **Cause:** the "outnumbered, back off to tower" rule in `Act` fired on any `LocalBalance < 0.75`.
+  - So a 1v1 laner at 70% health against a full one counted as outnumbered.
+  - Laners ran to the tower 53-80 times every 10 minutes, for 1.1-1.3 s each, mostly untouched (40-66 of them).
+- **Now** (`Brain.CalmLanes`; off = the old rule):
+  - A real retreat to the tower, held `BackOffHold` 2.5 s, only when:
+    - more enemy champions are actually coming at us (`Threats()`: within `ThreatClose` 7 m, running at us faster than `ThreatApproach` 2 m/s, targeting us, or hit us in the last 3 s) than allies within 10 m, and the balance is under `BackOffBal` 0.75;
+    - or the laner is far weaker (`LowBackOffBal` 0.45) and under `LowBackOff` 50% health.
+  - Merely weaker (balance under `OutpoweredBal` 0.75): no retreat. For `GiveGroundHold` 4 s, `LaneTask` farms from further back, still last-hitting: `GiveGroundBack` 4 m plus 0.7 x (opponent's `Reach` - our range). `Reach` = the longest of their attack and two basic skills.
+  - After a real retreat the same spacing applies, so the laner doesn't walk straight back in.
+- **After** (8 games):
+  - Runs to the tower per 10 min: top 70 -> 9, mid 80 -> 12, bot 53 -> 10. Average retreat length 1.2 s -> 2 s.
+  - Healthy untouched retreat time 3-4% -> 1-2%. Cs unchanged.
+  - Skill bench 100 / 90 / 90% (was 100 / 70-80 / 70-80).
+- **Cost:** a little more lane blood.
+  - Deaths before 10:00 (20 games, old -> new): top 0.85 -> 1.1, mid 3.25 -> 3.7, bot 3.25 -> 4.1.
+  - RoleTargets: mid 6.6 deaths a game (was ~5.4), 37% of early kills in mid.
+  - A version without the reach-based spacing gave mid +1 death; with it, about +0.5.
+
+### Less lane blood, more CS (2026-11-27)
+User: "when i say why are they scared to farm how did cs numbers stay the same. I want less blood cus every touch shouldnt lead to death".
+- **New probes:**
+  - `RoleTargets.CsWhere(n, seed)`: every enemy lane minion that dies in a laner's lane before 10:00 - taken, missed while there (by whom), or missed while away (dead / home / retreating / fighting / team call / lane) - plus each laner's time by mode.
+  - `RoleTargets.LaneDeaths(n, seed)`: laner deaths before 10:00 - solo or helped, engagement length, died running, health when they started running, distance run, killer's health.
+- **What they showed** (after the calm-lanes change):
+  - A laner sees ~111 enemy minions die in 10 minutes and took 55% (top) / 38% (mid, bot).
+  - Mid lost 15-17% to its own minions while standing there, ~10% to being dead and 14-16% to early drake calls. Bot lost 15% to team calls.
+  - 2.6 deaths a laner before 10:00: 40% within 3 s of the first hit, 62% not 1v1, 78% while running (started running at ~33% health), killer at ~70% health.
+- **Fixes:**
+  - **Mage last hits** (`Brain.MyHit`, a bug): mage basic attacks deal `MageAutoMul` 0.65 to everything, but the last-hit read assumed full damage. Mids swung, left the minion alive and lost it to their own wave. `MageHitFix`.
+  - **Early damage** (`MatchSim.ChampDamageMul`): champion-on-champion damage starts at `EarlyChampDamage` 0.75 and reaches full at `EarlyDamageUntil` 12 min. `Killable` reads it too. Towers and monsters are unchanged.
+  - **Trading out** (in `Act` after the danger read; `TradeOuts` counter): in the lane phase (`Call.plan == Lane`, before `TradeOutMins` 14), a laner in a fight under `TradeOutHp` 50% and more than `TradeOutGap` 0.15 below the healthiest enemy there leaves (not when finishing someone). Smart players always, weaker ones half the time.
+  - **Early drakes** (`TeamCall.MidFarmsEarlyDrake`): mid joins a regular drake before 9:00 only when 2+ enemies come to contest it. Top already stayed; bot, support and jungler still go.
+- **Results:**
+  - Laner deaths before 10:00 per laner (`LaneDeaths`): 2.6 -> 1.96. Under-3-second deaths 40% -> 33%.
+  - Lane CS share: mid 38 -> 44%, misses to own minions 17 -> 11%.
+  - RoleTargets (10 games): cs@10 top 64 / mid 57 (was 46) / bot 47. Deaths a game top 1.6, mid 5.4, bot 3.6. Kills 37.8 a game (was ~40).
+  - Deaths before 10:00 (`Lanes`, seeds 6100 + 4100) against the morning's old lanes: top 0.85 -> 1.2, mid 3.25 -> 3.4, bot 3.25 -> 2.65, support 2.75 -> 2.1.
+  - Skill bench 100 / 90 / 70%.
+- **Still open:**
+  - Bot loses ~15% of its wave to early drake calls (normal bot-lane duty, left alone).
+  - 9-13% of minions die while the laner is walking back to lane.
+
+### Farming lanes, round 2 (2026-11-27)
+User: "every 5 secs mid died, they can't farm, then bot lane my adc retreats, steps up, gets bullied hard, recalls or gets dove - there's no farming, just waiting for kills as minions do their own thing".
+- **Tested on the user's league:** `ProbeSim` (in `RoleTargets`) plays your team against the others in your division with real drafts. `CsWhere`, `LaneDeaths` and `Lanes` take `mine: true`. The phone save was copied into the editor for this and the editor save put back after.
+  - Before this round (with the morning fixes): 1.9 laner deaths before 10:00, 76% with 2+ enemies. Bot in lane only 43% of the time (23% on team calls); bot took 33% of its wave.
+- **Fights before 10:00** (from `Brain.FightWhy` over 6 of your games): ~61 trades a game, ~48 "lane, hit back" fights, ~32 "commit".
+  - "lane, see it through" kept any lane fight going at 0.85 odds, so both sides stayed in until one was dead.
+- **Changes:**
+  - **Lane fights** (`Brain.LaneStayBar` 1.15, `LaneFightMins` 12): in the lane phase a lane fight only goes on while clearly ahead. Otherwise the answer to a trade is an exchange and both go back to farming.
+  - **Lane priority** (`Brain.WavePushed`; the rule is in `TeamCall.InPlan`, still under `MidFarmsEarlyDrake`): before 9:00 mid and the marksman join a regular drake only when 2+ enemies contest it or their wave is past the middle of the lane.
+  - **Early damage:** `EarlyChampDamage` 0.75 -> 0.65, `EarlyDamageUntil` 12 -> 14 min.
+- **After, on your league (8 games):**
+  - Laner deaths before 10:00: 1.88 -> 1.40. Under 3 s: 27 -> 21%.
+  - Wave taken: mid 43 -> 47%, bot 33 -> 39%, top 57 -> 59%.
+  - Bot on team calls 23 -> 17% of its time.
+- **Even teams:** drakes 2.5 a game (was 2.8). Skill bench 100 / 100 / 80%. RoleTargets 13.8 min, 34 kills, cs@10 62 / 56 / 51, ADC damage 27%.
+- **Still to look at:** "help teammate" and early objective-call fights. Laner deaths are still mostly 2v1s.

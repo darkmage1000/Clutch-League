@@ -8,7 +8,7 @@ namespace ClutchLeague
     /// numbers, particles, shake. A director camera follows the action (fights, objectives, sieges); the HUD
     /// minimap can point it somewhere else. Mirrors the map for the red side so your base is always bottom-left.
     /// </summary>
-    public class MatchView : MonoBehaviour
+    public partial class MatchView : MonoBehaviour
     {
         public MatchSim sim;
         public float speed = 4f;
@@ -292,6 +292,7 @@ namespace ClutchLeague
             TickFloats(dt);
             vfx.Tick(dt);
             shake = Mathf.Max(shake, vfx.shake); vfx.shake = 0;
+            TickFollow(dt);
             Director(dt);
         }
 
@@ -322,6 +323,7 @@ namespace ClutchLeague
         /// <summary>Point the camera somewhere (minimap tap). The director takes over again after a few seconds.</summary>
         public void LookAt(Vector2 simPos, float hold = 6f)
         {
+            followed = null;
             camFocus = simPos;
             camHold = hold;
         }
@@ -334,18 +336,24 @@ namespace ClutchLeague
             if (camHold <= 0 && directorT <= 0)
             {
                 directorT = 0.5f;
-                Vector2 f = PickFocus(out float score);
-                // don't hop around: only move for something clearly better, or when the current spot went quiet
-                Vector2 cur = camFocus;
-                float curScore = ScoreAt(cur);
-                if (score > curScore * 1.35f + 0.5f || curScore < 0.5f) camFocus = f;
+                if (followed == null)
+                {
+                    Vector2 f = PickFocus(out float score);
+                    // don't hop around: only move for something clearly better, or when the current spot went quiet
+                    Vector2 cur = camFocus;
+                    float curScore = ScoreAt(cur);
+                    if (score > curScore * 1.35f + 0.5f || curScore < 0.5f) camFocus = f;
+                }
+                else camFocus = followed.pos;
                 zoomWant = WantZoom();
             }
+            if (followed != null) camFocus = followed.pos;   // following a champion: always on them (MatchView.Follow.cs)
             killPunch -= dt;
-            float follow = 1f - Mathf.Exp(-dt * 3f);
+            float follow = 1f - Mathf.Exp(-dt * (followed != null ? 6f : 3f));
             camShown = Vector2.Lerp(camShown, camFocus, follow);
             // zoom eases in quickly and out slowly, so a fight doesn't pump the camera
             float want = !autoZoom || camHold > 0 ? Base : killPunch > 0 ? ZoomKill : zoomWant;
+            if (followed != null) want = Mathf.Min(want, ViewSize);
             float rate = want < zoomShown ? 2.6f : 0.9f;
             zoomShown = Mathf.Lerp(zoomShown, want, 1f - Mathf.Exp(-dt * rate));
             cam.orthographicSize = zoomShown;

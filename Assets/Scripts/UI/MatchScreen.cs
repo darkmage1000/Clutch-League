@@ -26,6 +26,7 @@ namespace ClutchLeague
         {
             public Unit u;
             public Image hp, shield, ult, veil;
+            public Outline sel;   // lit while the camera follows this player
             public Image[] items = new Image[Items.Slots];
             public int[] shown = { -2, -2, -2 };
             public Text kda, status, lvl, mood;
@@ -57,6 +58,7 @@ namespace ClutchLeague
             public RectTransform miniBg, statBtn;                            // moved / resized for FULL SCREEN (FitHud)
             public List<RectTransform> sidePanels = new List<RectTransform>();
             public Button opacity;
+            public Button follow;   // FOLLOWING <name> - tap to stop (MatchView.Follow.cs)
             public List<SideRow> side = new List<SideRow>();
             public List<Text> sideHeads = new List<Text>();
             public Text sideBtn;
@@ -155,6 +157,9 @@ namespace ClutchLeague
             hud.zoom = U.Button(screen, "", () => { matchZoom = !matchZoom; ApplyFull(); }, U.Btn, 22);
             ((RectTransform)hud.zoom.transform).At(1, 0, -210, 168, 170, 64, 1, 0);
             HudOpacitySetup();
+            hud.follow = U.Button(screen, "", () => { Sfx.Click(); view.Follow(null); }, U.Accent, 24, U.Bg);
+            ((RectTransform)hud.follow.transform).At(0.5f, 0, -130, 250, 620, 52, 0.5f, 0);   // just above the caster line
+            hud.follow.gameObject.SetActive(false);
             ApplyFull();
             Sfx.Whistle();
         }
@@ -204,6 +209,9 @@ namespace ClutchLeague
             float w = 180, h = 112;
             box.rectTransform.At(left ? 0 : 1, 0, left ? 10 + i * (w + 6) : -10 - (4 - i) * (w + 6), 10, w, h, left ? 0 : 1, 0);
             var t = box.transform;
+            box.raycastTarget = true;
+            box.gameObject.AddComponent<TapTarget>().onTap = () => { Sfx.Click(); view.Follow(u); };
+            c.sel = box.gameObject.AddComponent<Outline>(); c.sel.effectColor = new Color(1f, 0.85f, 0.3f); c.sel.effectDistance = new Vector2(4, -4); c.sel.enabled = false;
             var stripe = U.Box(t, Champions.RoleColor[(int)u.champ.role], U.Square); stripe.rectTransform.At(0, 0.5f, 0, 0, 6, h, 0, 0.5f);
             U.Portrait(t, u.champ, 44).rectTransform.At(0, 1, 8, -4, 44, 44, 0, 1);
             var badge = U.Box(t, new Color(0.05f, 0.05f, 0.08f, 0.9f), U.Circle); badge.rectTransform.At(0, 1, 36, -30, 22, 22, 0, 1);
@@ -277,10 +285,15 @@ namespace ClutchLeague
                 c.mood.text = m;
                 for (int k = 0; k < Items.Slots; k++)
                     if (c.shown[k] != u.items[k]) { c.shown[k] = u.items[k]; c.items[k].sprite = ItemArt.Icon(Items.Get(u.items[k])); }
+                c.sel.enabled = view.followed == u;
                 var dot = hud.dots[c.u];
+                dot.rectTransform.sizeDelta = Vector2.one * (view.followed == u ? 26 : 16);
                 dot.enabled = u.alive && (u.team == view.mineTeam || u.seen[view.mineTeam] || !view.showFog);
                 if (u.alive) dot.rectTransform.anchoredPosition = MiniPos(u.pos);
             }
+            var fu = view.followed;
+            hud.follow.gameObject.SetActive(fu != null);
+            if (fu != null) hud.follow.GetComponentInChildren<Text>().text = $"FOLLOWING {fu.player.name} ({fu.champ.name}){(fu.alive ? "" : $" · back in {Mathf.CeilToInt(fu.respawn)}s")}  <size=18>TAP TO STOP</size>";
             // ward pings: grow and fade over 2.5 s
             for (int i = hud.pingMarks.Count - 1; i >= 0; i--)
             {

@@ -71,6 +71,8 @@ namespace ClutchLeague
             var r = new SideRow { u = u };
             var box = U.Box(parent, new Color(0.09f, 0.1f, 0.14f, 0.95f));
             box.rectTransform.At(0, 1, 6, y, SideW - 12, SideRowH, 0, 1);
+            box.raycastTarget = true;
+            box.gameObject.AddComponent<TapTarget>().onTap = () => { Sfx.Click(); view.Follow(u); };
             var t = box.transform;
             var role = Champions.RoleColor[(int)u.champ.role];
             var stripe = U.Box(t, role, U.Square); stripe.rectTransform.At(0, 0.5f, 0, 0, 5, SideRowH, 0, 0.5f);

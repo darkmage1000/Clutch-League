@@ -18,6 +18,214 @@ namespace ClutchLeague.EditorTools
     {
         /// <summary>Comebacks (2026-11-25): how often the team behind on gold at 10:00 (by 1000+ / 2500+) still won,
         /// game length, kills, towers, and the gold teams got from towers in the first 14 minutes.</summary>
+        /// <summary>
+        /// Scared laners (2026-11-27, user: "retreat, farm, retreat, farm, fast swaps for a long time in lane when they
+        /// aren't even getting ganked or harassed"). Plays the first 12 minutes of n games. For top, mid, bot (and support)
+        /// from 1:30 to 12:00: share of laning time spent in Retreat, how much of that at 60%+ health with no enemy champion
+        /// hit in the last 3 s, retreats started per 10 minutes by reason (low / danger / outnumbered / walk-home) and how
+        /// many of those had no champion hit, the average retreat length, and cs at 10:00.
+        /// </summary>
+        public static string Retreats(int n = 8, int seed = 5200)
+        {
+            var t = typeof(AiTest); var fl = BindingFlags.NonPublic | BindingFlags.Static;
+            var team = t.GetMethod("Team", fl); var rc = t.GetMethod("RandomComp", fl);
+            var rng = new System.Random(seed);
+            System.Array.Clear(Brain.RetreatWhy, 0, Brain.RetreatWhy.Length); System.Array.Clear(Brain.RetreatNoHit, 0, Brain.RetreatNoHit.Length);
+            var laneT = new float[5]; var retT = new float[5]; var calmT = new float[5]; var stints = new int[5]; var cs10 = new float[5];
+            for (int g = 0; g < n; g++)
+            {
+                var sim = new MatchSim(new[] { (List<PlayerData>)team.Invoke(null, new object[] { 78 }), (List<PlayerData>)team.Invoke(null, new object[] { 78 }) },
+                    new[] { (int[])rc.Invoke(null, new object[] { rng }), (int[])rc.Invoke(null, new object[] { rng }) }, seed + g);
+                sim.recordEvents = false;
+                var was = new Mode[10];
+                bool snap = false;
+                while (!sim.over && sim.time < 720f)
+                {
+                    sim.Step();
+                    if (!snap && sim.time >= 600f) { snap = true; foreach (var tm in sim.teams) foreach (var u in tm) cs10[u.slot] += u.cs; }
+                    if (sim.time < 90f) continue;
+                    foreach (var tm in sim.teams)
+                        foreach (var u in tm)
+                        {
+                            if (!u.alive) continue;
+                            var m = u.brain.mode;
+                            if (m == Mode.Lane || m == Mode.Retreat) laneT[u.slot] += MatchSim.Dt;
+                            if (m == Mode.Retreat)
+                            {
+                                retT[u.slot] += MatchSim.Dt;
+                                bool hit = false;
+                                foreach (var e in sim.teams[1 - u.team]) if (sim.time - u.hitBy[e.cid] < 3f) hit = true;
+                                if (!hit && u.HpPct >= 0.6f) calmT[u.slot] += MatchSim.Dt;
+                                if (was[u.cid] != Mode.Retreat) stints[u.slot]++;
+                            }
+                            was[u.cid] = m;
+                        }
+                }
+            }
+            string[] pos = { "TOP", "JG", "MID", "BOT", "SUP" };
+            var sb = new System.Text.StringBuilder();
+            float tenMins = n * 2f * (720f - 90f) / 600f;
+            sb.AppendLine($"{n} games to 12:00 - per player, 1:30-12:00");
+            sb.AppendLine("       retreat%  calm%   per10: low  danger  outnum  walk  (no champ hit)   stint   cs@10");
+            for (int k = 0; k < 5; k++)
+            {
+                if (k == 1) continue;
+                int a = Brain.RetreatWhy[k, 0], b = Brain.RetreatWhy[k, 1], c = Brain.RetreatWhy[k, 2] + Brain.RetreatWhy[k, 4], d = Brain.RetreatWhy[k, 3];
+                int na = Brain.RetreatNoHit[k, 0], nb = Brain.RetreatNoHit[k, 1], nc = Brain.RetreatNoHit[k, 2], nd = Brain.RetreatNoHit[k, 3];
+                sb.AppendLine($"  {pos[k],-4} {100f * retT[k] / Mathf.Max(1f, laneT[k]),6:0}%  {100f * calmT[k] / Mathf.Max(1f, laneT[k]),5:0}%   {a / tenMins,5:0.0} {b / tenMins,6:0.0} {c / tenMins,7:0.0} {d / tenMins,5:0.0}   ({na / tenMins:0.0} / {nb / tenMins:0.0} / {nc / tenMins:0.0} / {nd / tenMins:0.0})   {retT[k] / Mathf.Max(1, stints[k]),4:0.0}s  {cs10[k] / (2f * n),5:0}   outnum by count {Brain.RetreatWhy[k, 2] / tenMins:0.0} / outpowered {Brain.RetreatWhy[k, 4] / tenMins:0.0}");
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// Where a laner's CS goes (2026-11-27, user: "why are they scared to farm - how did cs stay the same"). Every enemy
+        /// minion that dies in a laner's lane in the first 10 minutes: taken by the laner, missed while there (by whom), or
+        /// missed while away (dead, going home / in fountain, retreating, fighting, on a call or roaming). Plus how the
+        /// laners spend 1:30-10:00 (share of time by mode, dead included).
+        /// </summary>
+        public static string CsWhere(int n = 8, int seed = 7300, bool mine = false)
+        {
+            var t = typeof(AiTest); var fl = BindingFlags.NonPublic | BindingFlags.Static;
+            var team = t.GetMethod("Team", fl); var rc = t.GetMethod("RandomComp", fl);
+            var rng = new System.Random(seed);
+            string[] pos = { "TOP", "JG", "MID", "BOT", "SUP" };
+            var by = new Dictionary<string, int>[5]; var tot = new int[5];
+            var modeT = new Dictionary<string, float>[5]; var allT = new float[5];
+            for (int k = 0; k < 5; k++) { by[k] = new Dictionary<string, int>(); modeT[k] = new Dictionary<string, float>(); }
+            MatchSim cur = null;
+            System.Func<int, int, Unit> lanerOf = (tm, lane) => cur.teams[tm][lane == 0 ? 0 : lane == 1 ? 2 : 3];
+            MatchSim.TestKill = (src, dst) =>
+            {
+                if (dst.kind != Kind.Minion || cur.time > 600f || dst.lane < 0) return;
+                var l = lanerOf(1 - dst.team, dst.lane);
+                int k = l.slot; tot[k]++;
+                string key;
+                bool there = l.alive && (l.pos - dst.pos).sqrMagnitude < 12f * 12f;
+                if (src == l) key = "TOOK IT";
+                else if (there)
+                    key = "there, missed: " + (src == null ? "?" : src.kind == Kind.Minion ? "our minion" : src.IsStructure ? "tower" : src.IsChamp ? (src.team == l.team ? (src.slot == 4 ? "our support" : "teammate") : "enemy") : "other")
+                        + (l.brain.mode == Mode.Retreat ? " (retreating)" : l.brain.mode == Mode.Fight ? " (fighting)" : "");
+                else if (!l.alive) key = "away: dead";
+                else if (l.brain.mode == Mode.Recall || Map.InFountain(l.pos, l.team)) key = "away: home / recall";
+                else if (l.brain.mode == Mode.Retreat) key = "away: retreating";
+                else if (l.brain.mode == Mode.Fight) key = "away: fighting";
+                else if (l.brain.mode == Mode.Plan) key = "away: team call";
+                else key = "away: " + l.brain.mode.ToString().ToLower();
+                by[k][key] = (by[k].TryGetValue(key, out var c) ? c : 0) + 1;
+            };
+            try
+            {
+                for (int g = 0; g < n; g++)
+                {
+                    var sim = ProbeSim(g, seed, rng, mine);
+                    sim.recordEvents = false; cur = sim;
+                    while (!sim.over && sim.time < 600f)
+                    {
+                        sim.Step();
+                        if (sim.time < 90f) continue;
+                        foreach (var tm in sim.teams)
+                            foreach (var u in tm)
+                            {
+                                string m = !u.alive ? "dead" : Map.InFountain(u.pos, u.team) ? "fountain" : u.brain.mode.ToString().ToLower();
+                                modeT[u.slot][m] = (modeT[u.slot].TryGetValue(m, out var v) ? v : 0) + MatchSim.Dt;
+                                allT[u.slot] += MatchSim.Dt;
+                            }
+                    }
+                }
+            }
+            finally { MatchSim.TestKill = null; }
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine($"{n} games, enemy lane minions dying in the first 10:00, per laner");
+            foreach (int k in new[] { 0, 2, 3 })
+            {
+                sb.AppendLine($"{pos[k]} ({tot[k] / (2f * n):0} a player): " + string.Join("  ", by[k].OrderByDescending(x => x.Value).Select(x => $"{x.Key} {100f * x.Value / Mathf.Max(1, tot[k]):0}%")));
+                sb.AppendLine("     time: " + string.Join("  ", modeT[k].OrderByDescending(x => x.Value).Select(x => $"{x.Key} {100f * x.Value / Mathf.Max(1f, allT[k]):0}%")));
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// How laners die before 10:00 (2026-11-27, user: "every touch shouldn't lead to death"). For each death of a top,
+        /// mid or bot laner: solo or with help, how long the engagement lasted (from the first enemy champion hit after 6 s
+        /// of none), whether they were running at the end, their health when they started running, how far they ran,
+        /// and the killer's health.
+        /// </summary>
+        /// <summary>Game g of a lane probe: even Lv 78 teams with random comps, or (mine = true) your team against the
+        /// other first-division teams of your region in turn, drafted by their coaches - what you actually watch.</summary>
+        static MatchSim ProbeSim(int g, int seed, System.Random rng, bool mine)
+        {
+            var t = typeof(AiTest); var fl = BindingFlags.NonPublic | BindingFlags.Static;
+            if (mine)
+            {
+                if (League.S == null) League.Load();
+                int a = League.S.myTeam;
+                var opp = Enumerable.Range(0, League.S.teams.Count).Where(i => i != a && League.S.teams[i].region == League.S.teams[a].region && League.S.teams[i].div == League.S.teams[a].div).ToList();
+                int b = opp[g % opp.Count];
+                var pa = League.Starters(a); var pb = League.Starters(b);
+                var dr = DraftAI.AutoDraft(pa, pb, League.T(a).coach, League.T(b).coach, League.MetaRead(a), League.MetaRead(b), x => { });
+                return new MatchSim(new[] { pa, pb }, new[] { dr.Lineup(0), dr.Lineup(1) }, seed + g);
+            }
+            var team = t.GetMethod("Team", fl); var rc = t.GetMethod("RandomComp", fl);
+            return new MatchSim(new[] { (List<PlayerData>)team.Invoke(null, new object[] { 78 }), (List<PlayerData>)team.Invoke(null, new object[] { 78 }) },
+                new[] { (int[])rc.Invoke(null, new object[] { rng }), (int[])rc.Invoke(null, new object[] { rng }) }, seed + g);
+        }
+
+        public static string LaneDeaths(int n = 8, int seed = 7300, bool mine = false)
+        {
+            var t = typeof(AiTest); var fl = BindingFlags.NonPublic | BindingFlags.Static;
+            var team = t.GetMethod("Team", fl); var rc = t.GetMethod("RandomComp", fl);
+            var rng = new System.Random(seed);
+            MatchSim cur = null;
+            var engageT = new float[10]; var lastHitT = new float[10]; var runT = new float[10]; var runHp = new float[10]; var runPos = new Vector2[10]; var runEngage = new bool[10];
+            int deaths = 0, solo = 0, running = 0, chasedFar = 0; float sumLen = 0, sumRunHp = 0, sumKillerHp = 0, sumRun = 0;
+            var lenB = new int[4]; var runHpB = new int[4];
+            MatchSim.TestKill = (src, dst) =>
+            {
+                if (dst.kind != Kind.Champion || cur.time > 600f || !(dst.slot == 0 || dst.slot == 2 || dst.slot == 3)) return;
+                int helpers = 0; Unit killer = null; float best = -99;
+                foreach (var e in cur.teams[1 - dst.team]) if (cur.time - dst.hitBy[e.cid] < 8f) { helpers++; if (dst.hitBy[e.cid] > best) { best = dst.hitBy[e.cid]; killer = e; } }
+                if (killer == null) return;
+                deaths++; if (helpers == 1) solo++;
+                float len = cur.time - engageT[dst.cid]; sumLen += len;
+                lenB[len < 3f ? 0 : len < 6f ? 1 : len < 10f ? 2 : 3]++;
+                sumKillerHp += killer.HpPct;
+                bool ran = runT[dst.cid] > engageT[dst.cid] - 0.01f && runT[dst.cid] > 0;
+                if (ran)
+                {
+                    running++; sumRunHp += runHp[dst.cid];
+                    runHpB[runHp[dst.cid] < 0.25f ? 0 : runHp[dst.cid] < 0.4f ? 1 : runHp[dst.cid] < 0.6f ? 2 : 3]++;
+                    float dist = (dst.pos - runPos[dst.cid]).magnitude; sumRun += dist; if (dist > 6f) chasedFar++;
+                }
+            };
+            try
+            {
+                for (int g = 0; g < n; g++)
+                {
+                    var sim = ProbeSim(g, seed, rng, mine);
+                    sim.recordEvents = false; cur = sim;
+                    for (int k = 0; k < 10; k++) { engageT[k] = 0; lastHitT[k] = -99; runT[k] = 0; }
+                    var was = new Mode[10];
+                    while (!sim.over && sim.time < 600f)
+                    {
+                        sim.Step();
+                        foreach (var tm in sim.teams)
+                            foreach (var u in tm)
+                            {
+                                float last = -99; foreach (var e in sim.teams[1 - u.team]) last = Mathf.Max(last, u.hitBy[e.cid]);
+                                if (last > lastHitT[u.cid] + 0.01f) { if (last - lastHitT[u.cid] > 6f) engageT[u.cid] = last; lastHitT[u.cid] = last; }
+                                var m = u.brain.mode;
+                                if (m == Mode.Retreat && was[u.cid] != Mode.Retreat) { runT[u.cid] = sim.time; runHp[u.cid] = u.HpPct; runPos[u.cid] = u.pos; }
+                                was[u.cid] = m;
+                            }
+                    }
+                }
+            }
+            finally { MatchSim.TestKill = null; }
+            float d = Mathf.Max(1, deaths);
+            return $"{n} games, laner deaths before 10:00: {deaths / (6f * n):0.00} a laner | solo {100f * solo / d:0}% | engagement {sumLen / d:0.0} s (under 3 s {100f * lenB[0] / d:0}%, 3-6 {100f * lenB[1] / d:0}%, 6-10 {100f * lenB[2] / d:0}%, 10+ {100f * lenB[3] / d:0}%)"
+                + $" | died running {100f * running / d:0}% (started running at {100f * sumRunHp / Mathf.Max(1, running):0}% health: <25% {runHpB[0]}, 25-40 {runHpB[1]}, 40-60 {runHpB[2]}, 60+ {runHpB[3]}; ran {sumRun / Mathf.Max(1, running):0.0} m, 6 m+ {100f * chasedFar / Mathf.Max(1, running):0}%) | killer at {100f * sumKillerHp / d:0}%";
+        }
+
         public static string Comebacks(int n = 12, int seed = 6600)
         {
             var t = typeof(AiTest); var fl = BindingFlags.NonPublic | BindingFlags.Static;
@@ -51,7 +259,7 @@ namespace ClutchLeague.EditorTools
         /// famine"): for each position, how often the team whose player was ahead at 10:00 (gold) won, how big that
         /// gap was, and before 10:00 who killed that position's players (by the killer's slot) and with how many helpers.
         /// </summary>
-        public static string Lanes(int n = 12, int seed = 4100)
+        public static string Lanes(int n = 12, int seed = 4100, bool mine = false)
         {
             var t = typeof(AiTest); var fl = BindingFlags.NonPublic | BindingFlags.Static;
             var team = t.GetMethod("Team", fl); var rc = t.GetMethod("RandomComp", fl);
@@ -73,8 +281,7 @@ namespace ClutchLeague.EditorTools
             {
                 for (int g = 0; g < n; g++)
                 {
-                    var sim = new MatchSim(new[] { (List<PlayerData>)team.Invoke(null, new object[] { 78 }), (List<PlayerData>)team.Invoke(null, new object[] { 78 }) },
-                        new[] { (int[])rc.Invoke(null, new object[] { rng }), (int[])rc.Invoke(null, new object[] { rng }) }, seed + g);
+                    var sim = ProbeSim(g, seed, rng, mine);
                     sim.recordEvents = false; cur = sim;
                     var at10 = new float[5]; bool snap = false;
                     while (!sim.over && sim.time < MatchSim.TimeCap + 1)
