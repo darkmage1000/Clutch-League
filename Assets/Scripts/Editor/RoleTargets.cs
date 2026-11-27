@@ -226,6 +226,80 @@ namespace ClutchLeague.EditorTools
                 + $" | died running {100f * running / d:0}% (started running at {100f * sumRunHp / Mathf.Max(1, running):0}% health: <25% {runHpB[0]}, 25-40 {runHpB[1]}, 40-60 {runHpB[2]}, 60+ {runHpB[3]}; ran {sumRun / Mathf.Max(1, running):0.0} m, 6 m+ {100f * chasedFar / Mathf.Max(1, running):0}%) | killer at {100f * sumKillerHp / d:0}%";
         }
 
+        /// <summary>
+        /// Objective calls and waves (2026-11-27, user: "mid and bot should not leave massive waves in their lane to go
+        /// stand and end up not taking the drake"). Per game to 20:00: drake / Colossus calls, how they ended (we took it /
+        /// they took it / dropped), how many enemy minions were on our half of a laner's lane when it walked off to a call
+        /// (top, mid, bot), how often that was 4+, and minions that died to our structures' cost (tower health lost to
+        /// minions), plus cs at 15:00 per laner.
+        /// </summary>
+        public static string Calls(int n = 8, int seed = 8100, bool mine = false)
+        {
+            var rng = new System.Random(seed);
+            int calls = 0, took = 0, lost = 0, dropped = 0, leaves = 0, bigLeaves = 0; float leftSum = 0, towerHpLost = 0;
+            var cs15 = new float[5];
+            MatchSim cur = null;
+            var killer = new Dictionary<Unit, int>();
+            MatchSim.TestKill = (src, dst) => { if (dst.kind == Kind.Monster) killer[dst] = src != null && src.team < 2 ? src.team : -1; };
+            try
+            {
+                for (int g = 0; g < n; g++)
+                {
+                    var sim = ProbeSim(g, seed, rng, mine);
+                    sim.recordEvents = false; cur = sim; killer.Clear();
+                    var callOn = new Unit[2]; var was = new Mode[10]; bool snap = false;
+                    var towerHp = new Dictionary<Unit, float>();
+                    foreach (var st in sim.structures) towerHp[st] = st.hp;
+                    while (!sim.over && sim.time < 1200f)
+                    {
+                        // tower health lost while no enemy champion is within 10 m (minions)
+                        foreach (var st in sim.structures)
+                        {
+                            if (!st.alive) continue;
+                            float before = towerHp[st]; towerHp[st] = st.hp;
+                            if (st.hp >= before) continue;
+                            bool champ = false; foreach (var e in sim.teams[1 - st.team]) if (e.alive && (e.pos - st.pos).sqrMagnitude < 100f) champ = true;
+                            if (!champ) towerHpLost += before - st.hp;
+                        }
+                        sim.Step();
+                        if (!snap && sim.time >= 900f) { snap = true; foreach (var tm in sim.teams) foreach (var u in tm) cs15[u.slot] += u.cs; }
+                        for (int tm = 0; tm < 2; tm++)
+                        {
+                            var c = sim.calls[tm];
+                            var tgt = c.plan == Plan.Objective && c.target != null && c.target.camp != null && c.target.camp.def.side == 2 ? c.target : null;
+                            if (tgt != callOn[tm])
+                            {
+                                if (callOn[tm] != null)
+                                {
+                                    if (killer.TryGetValue(callOn[tm], out int k) && !callOn[tm].alive) { if (k == tm) took++; else if (k == 1 - tm) lost++; else dropped++; }
+                                    else dropped++;
+                                }
+                                if (tgt != null) calls++;
+                                callOn[tm] = tgt;
+                            }
+                        }
+                        foreach (var tm in sim.teams)
+                            foreach (var u in tm)
+                            {
+                                var m = u.brain.mode;
+                                if (m == Mode.Plan && was[u.cid] == Mode.Lane && (u.slot == 0 || u.slot == 2 || u.slot == 3) && sim.calls[u.team].plan != Plan.Defend)
+                                {
+                                    int lane = u.slot == 0 ? 0 : u.slot == 2 ? 1 : 2, left = 0;
+                                    foreach (var mn in sim.minions)
+                                        if (mn.alive && mn.team != u.team && mn.lane == lane && Map.Progress(lane, u.team, mn.pos, out _) < Map.LaneLength[lane] * 0.5f) left++;
+                                    leaves++; leftSum += left; if (left >= 4) bigLeaves++;
+                                }
+                                was[u.cid] = m;
+                            }
+                    }
+                }
+            }
+            finally { MatchSim.TestKill = null; }
+            return $"{n} games to 20:00: drake/Colossus calls {calls / (float)n:0.0} a game - took {100f * took / Mathf.Max(1, calls):0}%, they took {100f * lost / Mathf.Max(1, calls):0}%, dropped {100f * dropped / Mathf.Max(1, calls):0}%"
+                + $" | laners walking off to a call {leaves / (float)n:0.0} a game, leaving {leftSum / Mathf.Max(1, leaves):0.0} enemy minions on our half ({100f * bigLeaves / Mathf.Max(1, leaves):0}% left 4+)"
+                + $" | tower health lost to minions alone {towerHpLost / n:0} a game | cs@15 top {cs15[0] / (2f * n):0} mid {cs15[2] / (2f * n):0} bot {cs15[3] / (2f * n):0}";
+        }
+
         public static string Comebacks(int n = 12, int seed = 6600)
         {
             var t = typeof(AiTest); var fl = BindingFlags.NonPublic | BindingFlags.Static;

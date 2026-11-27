@@ -43,6 +43,31 @@ namespace ClutchLeague
 
         public static bool TestClassic;   // tests: the old single caller, everyone follows
 
+        /// <summary>
+        /// Waves first (2026-11-27, user: "if their wave is in a bad state or needs pushing they delay grouping for an
+        /// objective - only very far behind and desperate will waves be ignored; mid and bot should not leave massive
+        /// waves to go stand and not take the drake; push it into the enemy tower, then roam; they vote no on calls
+        /// when their lanes need pushing"). A laner whose lane needs pushing (Brain.LaneNeedsPush) votes no (as often
+        /// as their game sense; Defend calls excepted), and one who follows anyway shoves the wave first (up to
+        /// PushFirstMax s), then walks to the call. Desperate = PushFirst is off: DesperateGold behind, or a Defend call.
+        /// </summary>
+        public static bool WaveFirst = true;
+        public static float DesperateGold = 3500f, PushFirstMax = 18f;
+        public bool Desperate(MatchSim s, int team) => plan == Plan.Defend || s.TeamGold(1 - team) - s.TeamGold(team) >= DesperateGold
+            || ((plan == Plan.Objective || plan == Plan.Siege) && RushesObjectives(s, team));
+        /// <summary>The coach's plan is to rush objectives (game plan "Rush" for objectives, or the Objective Rush or
+        /// Early Group style): waves don't hold the team back from drakes, the Colossus or early grouping (2026-11-27,
+        /// user: "unless their coach's plan is to take early objectives or rush them").</summary>
+        public static bool RushesObjectives(MatchSim s, int team) => s.plans[team].objectives == 2 || s.Strat(team, Strat.ObjectiveRush) > 0f
+            || (s.Strat(team, Strat.EarlyGroup) > 0f && s.Minutes < 16f);
+        /// <summary>How many of our laners have a wave that needs pushing right now (a good caller waits for them).</summary>
+        static int LanesBusy(MatchSim s, int team) { int n = 0; foreach (var a in s.teams[team]) if (a.alive && a.brain.LaneNeedsPush()) n++; return n; }
+        public static int LanesBusyMax = 2, CallsWaited;
+        public static int VoteNoWave, PushFirsts;   // test counters
+        /// <summary>(tests) why objective calls ended without the objective dying.</summary>
+        public static Dictionary<string, int> DropWhy;
+        static void Drop(string k) { if (DropWhy != null) DropWhy[k] = (DropWhy.TryGetValue(k, out var v) ? v : 0) + 1; }
+
         // ---- waves at our buildings (2026-11-24, user: "my team had over 30 kills to enemy less than 7 and lost
         // due to minions winning ... never really grouped, and just ignored waves"). A team off doing an objective
         // let stacked waves of 15-26 minions take six structures with no enemy champion anywhere near. Now the call
@@ -92,9 +117,13 @@ namespace ClutchLeague
                 float gut = 0.25f + 0.6f * Trust(planCaller) + 0.15f * u.brain.tw;
                 float p = Mathf.Clamp(Mathf.Lerp(gut, sense, u.brain.dec), 0.08f, 0.97f);
                 if (plan == Plan.Defend) p = Mathf.Max(p, 0.6f);                       // defending the base is an easy sell
+                // my lane needs pushing: not leaving it for this (good players every time, weak ones now and then)
+                bool waveNo = WaveFirst && !Desperate(s, team) && u.brain.LaneNeedsPush() && s.Rand < 0.3f + 0.7f * u.brain.dec;
+                if (waveNo) { p = 0f; VoteNoWave++; }
                 if (s.Rand < p) { followers.Add(u); lastVotesFor++; } else lastVotesAgainst++;
             }
-            if (followers.Count < 2) { plan = Plan.Lane; target = null; followers.Clear(); return; }
+            int quorum = WaveFirst && plan == Plan.Objective ? RegularNeed : 2;   // an objective nobody can come to isn't a call
+            if (followers.Count < quorum) { if (plan == Plan.Objective) Drop("vote failed"); plan = Plan.Lane; target = null; followers.Clear(); return; }
             callsMade++;
             StartCall(s, team);
         }
@@ -173,7 +202,7 @@ namespace ClutchLeague
                 // mid stays and farms unless they come to contest it (2026-11-27: mid spent 14-16% of the first 10 min
                 // on early drake calls and lost that much of its wave)
                 // mid and the marksman go only when it's contested or their wave is pushed up (nothing to lose by leaving)
-                if (MidFarmsEarlyDrake && (u.slot == 2 || u.slot == 3) && !(target.camp.elder || s.drakes[u.team] == 3)
+                if (MidFarmsEarlyDrake && (u.slot == 2 || u.slot == 3) && !(target.camp.elder || s.drakes[u.team] == 3) && !RushesObjectives(s, u.team)
                     && EnemiesNear(s, u.team, target.camp.def.pos, 22f) < 2 && !u.brain.WavePushed()) return false;
                 return true;
             }
@@ -226,6 +255,8 @@ namespace ClutchLeague
             var oldPlan = plan; var oldTarget = target;
             var speaker = TestClassic ? caller : PickCaller(s, team) ?? caller;
             MakePlan(s, team, mine, theirs, speaker.brain.dec);
+            if (DropWhy != null && oldPlan == Plan.Objective && oldTarget != null && oldTarget.alive && (plan != oldPlan || target != oldTarget))
+                Drop(plan == Plan.Lane ? (mine < theirs ? "remade: lane, down bodies" : "remade: lane") : "remade: " + plan);
             if (plan == oldPlan && plan != Plan.Lane && target != oldTarget && followers.Count > 0)
             {
                 // the same call moving on (next tower, the drake after the fight): no new vote, same caller
@@ -355,6 +386,8 @@ namespace ClutchLeague
                 if (smart && mine < theirs - BigObjectiveDown) continue;
                 // don't walk into a standoff: called when we'd have more there than they do
                 if (smart && BigNeedsEdge && EnemiesNear(s, team, c.def.pos, 18f) >= Mathf.Max(1, mine - 1) && s.colossusT[1 - team] <= 0) continue;
+                // waves first: a good caller waits while two of our lanes need pushing (unless desperate or already called)
+                if (WaveFirst && smart && keepTarget != c.unit && s.TeamGold(1 - team) - s.TeamGold(team) < DesperateGold && !RushesObjectives(s, team) && LanesBusy(s, team) >= LanesBusyMax) { CallsWaited++; continue; }
                 Set(Plan.Objective, c.unit, c.def.pos);
                 return;
             }
@@ -401,6 +434,8 @@ namespace ClutchLeague
                 if (smart && !big && EnemiesNear(s, team, c.def.pos, 12f) > mine - 1) continue;
                 // an early drake is taken when they can't contest it (nobody of theirs near the pit), not brawled over
                 if (smart && !big && m < EarlyDrakeUntil && EnemiesNear(s, team, c.def.pos, 22f) > 0) continue;
+                // waves first: a good caller waits while two of our lanes need pushing (unless desperate or already called)
+                if (WaveFirst && smart && keepTarget != c.unit && s.TeamGold(1 - team) - s.TeamGold(team) < DesperateGold && !RushesObjectives(s, team) && LanesBusy(s, team) >= LanesBusyMax) { CallsWaited++; continue; }
                 Set(Plan.Objective, c.unit, c.def.pos);
                 return;
             }
@@ -464,7 +499,7 @@ namespace ClutchLeague
                 var gpc = s.plans[team];
                 int edge = gpc.contest == 0 ? 2 : gpc.contest >= 2 ? 0 : 1;                 // back off wants a bigger edge, fight / force less
                 if (gathered >= need && vision && gathered >= contest + edge) stage = Stage.Take;
-                else if (s.time - stageSince > GatherTimeout) { plan = Plan.Lane; target = null; followers.Clear(); }
+                else if (s.time - stageSince > GatherTimeout) { Drop("gather timeout"); plan = Plan.Lane; target = null; followers.Clear(); }
             }
             else if (s.plans[team].contest == 0 ? contest >= 1 && contest >= atPit
                      : s.plans[team].contest == 3 ? false
@@ -1259,6 +1294,12 @@ namespace ClutchLeague
                 foreach (var e in s.EnemyChamps(u)) if (e.alive && e.seen[u.team] && (e.pos - Call.rally).sqrMagnitude < 15f * 15f) theirs++;
                 if (theirs > ours + 1 && Call.plan != Plan.Defend) joined = false;
             }
+            // waves first: on the call, but my lane needs pushing - shove it (skills on the wave), then go
+            if (joined && TeamCall.WaveFirst && !Call.Desperate(s, u.team) && LaneNeedsPush())
+            {
+                if (s.time - pushFirstSince > TeamCall.PushFirstMax + 10f) { pushFirstSince = s.time; TeamCall.PushFirsts++; }
+                if (s.time - pushFirstSince < TeamCall.PushFirstMax) { joined = false; shoveUntil = s.time + 1f; }
+            }
             if (!u.Busy) UseSweeper();
             if (joined) { mode = Mode.Plan; PlanTask(); }
             else if (!(IsJungler && KeepGanks && GankOn) && WardTrip()) { }
@@ -1830,6 +1871,27 @@ namespace ClutchLeague
 
         // ================================================================ LANING
         /// <summary>The front of our wave in this lane (or our outermost tower when there is no wave).</summary>
+        /// <summary>
+        /// A laner's wave is in a bad state to leave (TeamCall.WaveFirst): WaveNeedMin+ enemy minions on our half of the
+        /// lane (a big wave coming at our tower), or 3+ of theirs there outnumbering ours there by WaveNeedEdge+.
+        /// Not for the jungler or the support. (4 on our half fired nearly all the time - every normal wave meeting.)
+        /// </summary>
+        public bool LaneNeedsPush()
+        {
+            if (IsJungler || IsSupport || !u.alive) return false;
+            int lane = Lane; if (lane < 0 || lane > 2) return false;
+            int theirsHere = 0, oursHere = 0;
+            float half = Map.LaneLength[lane] * 0.5f;
+            foreach (var m in s.minions)
+            {
+                if (!m.alive || m.lane != lane || Map.Progress(lane, u.team, m.pos, out _) >= half) continue;
+                if (m.team == u.team) oursHere++; else theirsHere++;
+            }
+            return theirsHere >= WaveNeedMin || (theirsHere >= 3 && theirsHere >= oursHere + WaveNeedEdge);
+        }
+        public static int WaveNeedMin = 6, WaveNeedEdge = 3;
+        float pushFirstSince = -99;
+
         /// <summary>Our wave in this player's lane is past the middle, toward their side: leaving the lane costs no farm.</summary>
         public bool WavePushed()
         {

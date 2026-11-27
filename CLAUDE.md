@@ -954,3 +954,39 @@ User: "every 5 secs mid died, they can't farm, then bot lane my adc retreats, st
   - Bot on team calls 23 -> 17% of its time.
 - **Even teams:** drakes 2.5 a game (was 2.8). Skill bench 100 / 100 / 80%. RoleTargets 13.8 min, 34 kills, cs@10 62 / 56 / 51, ADC damage 27%.
 - **Still to look at:** "help teammate" and early objective-call fights. Laner deaths are still mostly 2v1s.
+
+### Draft suggestions name only real lane opponents (2026-11-27)
+User: "if I'm picking a champ and the suggestion is for my top laner why is it telling me it counters the jungler, and same for other roles".
+- `DraftAI.Explain` used to name whichever enemy champion the pick beat most, wherever it played.
+- Now it names only champions this player will face (`LaneFoes`: the same position; bot and support face both of the enemy bot duo). Text: "Beats X in top lane / mid lane / bot lane / the jungle" (`Matchup(slot)`).
+- The same rule applies to the downside: "Loses to X in bot lane".
+- Beating someone elsewhere on their team now reads "Good into their team" / "Risky into their team", with no name.
+- Scoring is unchanged (the whole-team counter value and the lane matchup x `LaneCounterW` still count). Only the words changed.
+- Checked on a full draft: every named champion was the suggested player's lane opponent.
+
+### Waves first: push, then group (2026-11-27)
+User: "if their wave is in a bad state or needs pushing they delay grouping for an objective, only if very far behind and desperate will waves be ignored. Mid and bot should not leave massive waves in their lane to go stand and end up not taking the drake. Push it into the enemy tower or set up a freeze, then roam to the objective; they vote no on calls to group when their lanes need pushing."
+- **Probe** `RoleTargets.Calls(n, seed, mine)`, per game to 20:00:
+  - Drake / Colossus calls and how they ended (we took it / they took it / dropped).
+  - Enemy minions on our half of a laner's lane when it walks off to a call.
+  - Tower health lost with no enemy champion near (minions).
+  - `TeamCall.DropWhy` (test dictionary) logs why calls ended without the objective dying.
+  - Baseline: 28% of calls took it, 15% the enemy did, 54% dropped (mostly "down bodies" after a death, then Defend). Laners left 2.7 enemy minions on our half, 4+ in 28% of walks. 4,700 tower health a game lost to minions alone.
+- **`Brain.LaneNeedsPush()`** (laners only): `WaveNeedMin` 6+ enemy minions on our half of the lane, or 3+ of theirs there outnumbering ours there by `WaveNeedEdge` 3. A first version with 4+ fired at nearly every wave meeting: calls stalled, drakes 2.2 -> 1.6, games 13.5 -> 17.4 min.
+- **`TeamCall.WaveFirst`** (all off = the old behaviour). The team is desperate (`Desperate`) when it is `DesperateGold` 3500 behind or the call is Defend; then all three of these are skipped:
+  - **Votes:** a laner whose lane needs pushing votes no (good players always, weak ones `0.3 + 0.7 x dec` of the time). Counter `VoteNoWave`.
+  - **Quorum:** an Objective call needs `RegularNeed` (3) followers to pass, not 2. Two players don't start a drake alone.
+  - **Push first:** a follower whose lane needs pushing shoves it (the roam shove, `shoveUntil`) for up to `PushFirstMax` 18 s, then walks to the call. The staging step already waits for those on the call. Counter `PushFirsts`.
+  - **Caller waits:** a good caller doesn't start a new drake / Colossus call while `LanesBusyMax` (2) of our laners need to push. Counter `CallsWaited`.
+- **Not built:** a real freeze (holding the wave near our tower). Pushing in is the only way a laner clears the lane to leave.
+- **After** (even teams):
+  - Calls: 28% took it (same), 17% they did, 53% dropped.
+  - Minions left on our half when walking off: 1.7 (4+ in 22%).
+  - Tower health lost to minions: 2,600 a game (was 4,700).
+  - Drakes 2.0 a game over 15.5 min (was 2.2 over 13.5). RoleTargets 16.0 min, 40 kills.
+  - Skill: Lv 78 v 72 75% over 12 games (58% without WaveFirst on the same seeds), 90 / 100% for the bigger gaps.
+- **Rush plans skip it** (same day, user: "unless their coach's plan is to take early objectives or rush them"). `TeamCall.RushesObjectives(s, team)` is true when the game plan's objectives = Rush, the Objective Rush style, or the Early Group style before 16:00. Then:
+  - `Desperate` is true for Objective and Siege calls: laners don't vote no and don't push first.
+  - The caller doesn't wait for waves.
+  - The pre-9:00 mid / marksman early-drake rule doesn't apply.
+  - Check (10 games, only blue's plan changed): blue took 1.1 drakes a game on Normal, 1.4 on Rush.

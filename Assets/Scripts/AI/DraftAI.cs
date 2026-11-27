@@ -239,6 +239,9 @@ namespace ClutchLeague
             return r;
         }
 
+        /// <summary>Where this position meets its opponent, for suggestion text.</summary>
+        static string Matchup(int slot) => slot == 1 ? "in the jungle" : slot == 3 || slot == 4 ? "in bot lane" : slot == 0 ? "in top lane" : "in mid lane";
+
         /// <summary>How much more a lane counter weighs than beating someone elsewhere on their team.</summary>
         public const float LaneCounterW = 1.5f;
 
@@ -334,22 +337,14 @@ namespace ClutchLeague
             parts.Add((fit * 1.4f, m >= 70 ? $"{pos}: {p.name} plays it well ({m})" : m >= 50 ? $"{pos}: {p.name} can play it ({m})" : $"{pos}: off-pool for {p.name} ({m})"));
             if (structure > 0.03f) parts.Add((structure, Champions.Get(c).Has(Tag.Frontline) ? "Gives you a frontline" : "Rounds out the comp"));
             if (syn > 0.03f) parts.Add((syn, "Synergy with your picks"));
-            // name the champion it beats: their lane opponent first if it wins that lane, else whoever it beats most
+            // name a champion only if this player will actually face it (2026-11-27, user: "if the suggestion is for my top
+            // laner why is it telling me it counters the jungler"): top / mid their laner, jungle their jungler, bot and
+            // support their bot duo. Beating someone elsewhere on their team is "Good into their team", unnamed.
             var foes = LaneFoes(d, side, slot);
-            int best = -1; float bv = 0.02f; bool inLane = false;
-            foreach (var e in d.picks[1 - side])
-            {
-                bool lf = foes.Contains(e);
-                float v = Edge(c, e) * (lf ? LaneCounterW : 1f);
-                if (v > bv) { bv = v; best = e; inLane = lf; }
-            }
-            if (counter > 0.03f || best >= 0)
-            {
-                string txt = best < 0 ? "Counters their comp"
-                    : inLane ? $"Beats {Champions.Get(best).name} in lane"
-                    : $"Counters their {Champions.Get(best).name}";
-                parts.Add((Mathf.Max(counter, bv) + (inLane ? 0.03f : 0f), txt));
-            }
+            int best = -1; float bv = 0.02f;
+            foreach (var e in foes) { float v = Edge(c, e) * LaneCounterW; if (v > bv) { bv = v; best = e; } }
+            if (best >= 0) parts.Add((bv + 0.03f, $"Beats {Champions.Get(best).name} {Matchup(slot)}"));
+            else if (counter > 0.03f) parts.Add((counter, "Good into their team"));
             if (deny > 0.06f)
             {
                 var them = d.players[1 - side].OrderByDescending(x => x.mastery[c]).First();
@@ -359,8 +354,8 @@ namespace ClutchLeague
             if (exposed > 0.05f)
             {
                 int worst = -1; float wv = 0.02f;
-                foreach (var e in d.picks[1 - side]) { float v = Edge(e, c) * (foes.Contains(e) ? LaneCounterW : 1f); if (v > wv) { wv = v; worst = e; } }
-                parts.Add((-exposed, worst >= 0 ? $"Risky into their {Champions.Get(worst).name}" : "Risky into their picks"));
+                foreach (var e in foes) { float v = Edge(e, c) * LaneCounterW; if (v > wv) { wv = v; worst = e; } }
+                parts.Add((-exposed, worst >= 0 ? $"Loses to {Champions.Get(worst).name} {Matchup(slot)}" : "Risky into their team"));
             }
             if (League.MetaPower(c) > 1.04f) parts.Add((0.05f, "Meta pick"));
             return string.Join(" · ", parts.OrderByDescending(x => x.Item1).Take(2).Select(x => x.Item2));
