@@ -1074,3 +1074,8 @@ User: "build me a 1v1 mode where I can test every character and pick my player s
   - Skill 95 v 50 in mirrors: mage, marksman and assassin 23-24/24 (duels last 2-4 s), but the Brakka (fighter) mirror 12/30 - a fighter-duel oddity worth a look.
   - A tank mirror goes to the 90 s limit.
 - **Pictures:** `Previews/Previews/Lab/lab2.png`, `duel_end.png`.
+- **Duel HUD abilities and camera** (same day, user: "show me their abilities and cooldowns" / "start the camera on the lane, we miss the duel sometimes"):
+  - Each duel card (now 200 tall) shows Q / W / R: `AbilityArt.Tile` with a radial cooldown sweep (`labCd`), the name, and the time left in red / READY / "Lv 6" for a locked ult (full cooldown = `cd x (1 - cdr)`). Updated in `TickLab`.
+  - `MatchView.SnapTo(pos, hold)` puts the camera on the duel at once (it used to glide in from the base).
+  - `TickLab` keeps `LookAt` on the point between the two duelists (or the survivor).
+  - Picture: `Previews/Previews/Lab/duel_cds.png`.

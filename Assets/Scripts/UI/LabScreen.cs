@@ -16,6 +16,7 @@ namespace ClutchLeague
         string labResult = "";
         MatchSim labSim;
         Image[] labHp; Text[] labHpText; Text labTimer, labBanner;
+        Image[,] labCd, labIcon; Text[,] labCdText;
         bool labWatching;
 
         public void ShowLab()
@@ -201,19 +202,41 @@ namespace ClutchLeague
             view.showFog = false;
             view.speed = 1f;
             view.onEvent = null;
+            // the camera starts on the duel (it used to glide in from the base and miss the opening)
+            view.SnapTo((labSim.duelists[0].pos + labSim.duelists[1].pos) * 0.5f, 1f);
             labWatching = true;
             labHp = new Image[2]; labHpText = new Text[2];
+            labCd = new Image[2, 3]; labIcon = new Image[2, 3]; labCdText = new Text[2, 3];
             for (int t = 0; t < 2; t++)
             {
                 var u = labSim.duelists[t]; bool left = t == 0;
+                float ax = left ? 0 : 1, sx = left ? 1 : -1;
                 var card = U.Box(screen, new Color(0.06f, 0.07f, 0.1f, 0.92f));
-                card.rectTransform.At(left ? 0 : 1, 1, left ? 20 : -20, -14, 700, 140, left ? 0 : 1, 1);
-                U.Portrait(card.transform, u.champ, 100).rectTransform.At(left ? 0 : 1, 0.5f, left ? 14 : -14, 0, 100, 100, left ? 0 : 1, 0.5f);
+                card.rectTransform.At(ax, 1, 20 * sx, -14, 700, 200, ax, 1);
+                U.Portrait(card.transform, u.champ, 100).rectTransform.At(ax, 1, 14 * sx, -14, 100, 100, ax, 1);
                 var nm = U.Label(card.transform, $"<b>{u.champ.name}</b>  <size=22>Lv {u.level} · {string.Join(", ", u.items.Where(x => x >= 0).Select(x => Items.Get(x).name))}</size>", 30, U.Text, left ? TextAnchor.UpperLeft : TextAnchor.UpperRight);
-                nm.rectTransform.Fill(left ? 128 : 14, 8, left ? 14 : 128, 62); U.Fit(nm, 16);
+                nm.rectTransform.At(ax, 1, 128 * sx, -10, 560, 44, ax, 1); U.Fit(nm, 16);
                 var bar = U.Bar(card.transform, new Color(0, 0, 0, 0.6f), left ? U.Blue : U.Red, 1f, out labHp[t]);
-                bar.rectTransform.At(left ? 0 : 1, 0, left ? 128 : -128, 16, 550, 30, left ? 0 : 1, 0);
+                bar.rectTransform.At(ax, 1, 128 * sx, -60, 556, 30, ax, 1);
                 labHpText[t] = U.Label(bar.transform, "", 18, U.Text, TextAnchor.MiddleCenter, FontStyle.Bold); labHpText[t].rectTransform.Fill();
+                // the three abilities: icon with a cooldown sweep, name and time left (the ult is locked before level 6)
+                var abs = new[] { u.champ.skill, u.champ.skill2, u.champ.ult };
+                for (int k = 0; k < 3; k++)
+                {
+                    float x = (14 + k * 228) * sx;
+                    var tile = AbilityArt.Tile(card.transform, abs[k], 64, k == 2);
+                    tile.rectTransform.At(ax, 1, x, -116, 64, 64, ax, 1);
+                    labIcon[t, k] = tile.transform.GetChild(0).GetComponent<Image>();
+                    var cd = U.Box(tile.transform, new Color(0, 0, 0, 0.72f), U.Square, "Cd");
+                    cd.rectTransform.Fill();
+                    cd.type = Image.Type.Filled; cd.fillMethod = Image.FillMethod.Radial360;
+                    cd.fillOrigin = (int)Image.Origin360.Top; cd.fillClockwise = false; cd.fillAmount = 0;
+                    labCd[t, k] = cd;
+                    var an = U.Label(card.transform, $"<b>{(k == 2 ? "R" : k == 0 ? "Q" : "W")} {abs[k].name}</b>", 18, k == 2 ? U.Accent : U.Text, left ? TextAnchor.UpperLeft : TextAnchor.UpperRight);
+                    an.rectTransform.At(ax, 1, x + 72 * sx, -118, 150, 26, ax, 1); U.Fit(an, 12);
+                    labCdText[t, k] = U.Label(card.transform, "", 22, U.Good, left ? TextAnchor.UpperLeft : TextAnchor.UpperRight, FontStyle.Bold);
+                    labCdText[t, k].rectTransform.At(ax, 1, x + 72 * sx, -148, 150, 30, ax, 1);
+                }
             }
             labTimer = U.Label(screen, "0.0", 40, U.Accent, TextAnchor.UpperCenter, FontStyle.Bold); labTimer.rectTransform.At(0.5f, 1, 0, -20, 300, 60, 0.5f, 1);
             labBanner = U.Label(screen, "", 60, U.Text, TextAnchor.MiddleCenter, FontStyle.Bold); labBanner.rectTransform.At(0.5f, 0.8f, 0, 0, 1600, 110);
@@ -239,8 +262,20 @@ namespace ClutchLeague
                 var u = labSim.duelists[t];
                 U.SetBar(labHp[t], u.alive ? u.HpPct : 0f);
                 labHpText[t].text = $"{Mathf.Max(0, Mathf.CeilToInt(u.alive ? u.hp : 0))} / {Mathf.RoundToInt(u.maxHp)}";
+                var abs = new[] { u.champ.skill, u.champ.skill2, u.champ.ult };
+                for (int k = 0; k < 3; k++)
+                {
+                    bool locked = k == 2 && u.level < Brain.UltLevel;
+                    float left = u.CdOf(abs[k]), full = Mathf.Max(0.1f, abs[k].cd * (1f - u.cdr));
+                    labCd[t, k].fillAmount = locked ? 1f : Mathf.Clamp01(left / full);
+                    labIcon[t, k].color = locked ? new Color(0.55f, 0.55f, 0.55f, 1f) : Color.white;
+                    labCdText[t, k].text = locked ? U.Col($"Lv {Brain.UltLevel}", U.Dim) : left > 0.05f ? U.Col($"{left:0.0} s", U.Red) : "READY";
+                }
             }
             labTimer.text = $"{labSim.time:0.0} s";
+            // keep the camera between the two duelists
+            var da = labSim.duelists[0]; var db = labSim.duelists[1];
+            view.LookAt(da.alive && db.alive ? (da.pos + db.pos) * 0.5f : da.alive ? da.pos : db.pos, 0.5f);
             if (labSim.over && labBanner.text == "")
             {
                 var w = labSim.duelists[labSim.winner];

@@ -321,6 +321,9 @@ namespace ClutchLeague
 
         // ================================================================ CAMERA
         /// <summary>Point the camera somewhere (minimap tap). The director takes over again after a few seconds.</summary>
+        /// <summary>Put the camera on a spot at once (no glide), e.g. the start of a lab duel.</summary>
+        public void SnapTo(Vector2 simPos, float hold = 6f) { LookAt(simPos, hold); camShown = simPos; }
+
         public void LookAt(Vector2 simPos, float hold = 6f)
         {
             followed = null;
