@@ -7,7 +7,7 @@ namespace ClutchLeague
     /// 1v1 lab duels (2026-11-27, user: "a 1v1 mode where I can test every character and pick my player stats on each
     /// for a true test"). A normal MatchSim with the two duelists in the mid slot and the other four of each side
     /// taken out of the game (dead for good and out of `units`, so nothing ticks or draws them); no minion waves, no
-    /// jungle camps. Each duelist starts at the chosen level with the items picked by hand, or (none picked) the chosen gold
+    /// jungle camps, no towers or cores. Each duelist starts at the chosen level with the items picked by hand, or (none picked) the chosen gold
     /// already spent on its usual build (Shop), every ability ready, in the middle of mid lane DuelGap apart. Brains fight to the death (Brain.DuelThink:
     /// no retreat, no recall). First death ends it; at DuelCap the healthier one (share of health) wins.
     /// </summary>
@@ -46,6 +46,10 @@ namespace ClutchLeague
             duel = true;
             nextWave = float.MaxValue;
             foreach (var c in camps) c.respawnAt = float.MaxValue;
+            // no towers or cores (2026-11-27, user: "some champs win because they retreat into turrets, remove turrets
+            // for the 1v1"): out of `units` and `structures`, so nothing shoots, blocks, draws or counts them
+            foreach (var st in structures) { st.alive = false; units.Remove(st); }
+            structures.Clear();
             for (int t = 0; t < 2; t++)
                 foreach (var u in teams[t])
                 {

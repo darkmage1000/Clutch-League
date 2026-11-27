@@ -1079,3 +1079,4 @@ User: "build me a 1v1 mode where I can test every character and pick my player s
   - `MatchView.SnapTo(pos, hold)` puts the camera on the duel at once (it used to glide in from the base).
   - `TickLab` keeps `LookAt` on the point between the two duelists (or the survivor).
   - Picture: `Previews/Previews/Lab/duel_cds.png`.
+- **No towers in duels** (same day, user: "some champs win because they retreat into turrets, remove turrets for the 1v1"): `SetupDuel` marks every structure dead and removes it from `units` and `structures`, so nothing shoots, draws or counts them. A duel sim now holds 2 units. Checked: five pairings ran clean; a tank v enchanter pairing still goes to the 90 s limit.
