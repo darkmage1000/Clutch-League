@@ -24,6 +24,35 @@ namespace ClutchLeague
 
         static int key = int.MinValue;
         static int[] trueT, seenT;
+        static float[] scores; static float scoreMean, scoreSd = 1f;
+        static readonly Dictionary<string, float[]> reads = new Dictionary<string, float[]>();
+
+        /// <summary>
+        /// A coach's read of every champion (2026-11-27: the drafts use it too): the true scores plus noise by the
+        /// coach's research, in units of the scores' spread (z, mean 0). Fixed per coach, season and patch, so the
+        /// Champions tab (your coach's read) and your coach's draft suggestions agree.
+        /// </summary>
+        public static float[] ReadFor(CoachData coach)
+        {
+            Ensure();
+            int research = coach != null ? coach.research : 30;
+            string id = (coach?.name ?? "?") + "|" + research;
+            if (reads.TryGetValue(id, out var r0)) return r0;
+            var S = League.S;
+            int patches = S?.patchLog?.Count ?? 0;
+            int h = 17; foreach (char ch in coach?.name ?? "?") h = h * 31 + ch;
+            float noise = NoiseFor(research);
+            var z = new float[scores.Length];
+            for (int c = 0; c < z.Length; c++)
+            {
+                var r = new System.Random(c * 7919 + (S?.season ?? 0) * 104729 + patches * 613 + h);
+                double u1 = 1.0 - r.NextDouble(), u2 = r.NextDouble();
+                float g = (float)(System.Math.Sqrt(-2 * System.Math.Log(u1)) * System.Math.Cos(2 * System.Math.PI * u2));
+                z[c] = (scores[c] - scoreMean) / scoreSd + g * noise;
+            }
+            reads[id] = z;
+            return z;
+        }
 
         /// <summary>The research rating that reads the tiers (your staff's best).</summary>
         public static int ResearchLevel => League.S == null || League.S.myTeam < 0 ? 30 : League.T(League.S.myTeam).coach.research;
@@ -69,20 +98,14 @@ namespace ClutchLeague
             int k = S == null ? 0 : (S.season * 100 + S.week) * 1000 + ResearchLevel + patches * 7 + n * 131071 + S.meta.Sum(x => x.picks) * 3;
             if (k == key && trueT != null && trueT.Length == n) return;
             key = k;
+            reads.Clear();
             var score = new float[n];
             for (int c = 0; c < n; c++) score[c] = Score(c);
             trueT = Rank(score);
-            float mean = score.Average(), sd = Mathf.Sqrt(score.Select(x => (x - mean) * (x - mean)).Average());
-            float noise = NoiseFor(ResearchLevel) * sd;
-            var seen = new float[n];
-            for (int c = 0; c < n; c++)
-            {
-                var r = new System.Random(c * 7919 + (S?.season ?? 0) * 104729 + patches * 613 + (S?.myTeam ?? 0) * 31);
-                double u1 = 1.0 - r.NextDouble(), u2 = r.NextDouble();
-                float g = (float)(System.Math.Sqrt(-2 * System.Math.Log(u1)) * System.Math.Cos(2 * System.Math.PI * u2));
-                seen[c] = score[c] + g * noise;
-            }
-            seenT = Rank(seen);
+            scores = score;
+            scoreMean = score.Average();
+            scoreSd = Mathf.Max(0.0001f, Mathf.Sqrt(score.Select(x => (x - scoreMean) * (x - scoreMean)).Average()));
+            seenT = Rank(ReadFor(S != null && S.myTeam >= 0 ? League.T(S.myTeam).coach : null));
         }
 
         static int[] Rank(float[] s)

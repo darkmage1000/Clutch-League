@@ -36,6 +36,25 @@ namespace ClutchLeague
         public HashSet<int>[] locked = { new HashSet<int>(), new HashSet<int>() };   // fearless: champions this side can't pick
         public int step;
 
+        /// <summary>
+        /// How strong each side's staff thinks each champion is (2026-11-27, user: "coaches should draft based on ban &
+        /// pick, accounting for their research and game plan knowledge, to build a good meta comp"): 1 + the coach's
+        /// tier read (ChampTiers.ReadFor: as right as their research) x DraftAI.MetaZW x how much their ban & pick
+        /// acts on it (MetaActLo..MetaActHi).
+        /// </summary>
+        public float Meta(int side, int c)
+        {
+            if (metaTab[side] == null || metaTab[side].Length != Champions.Count)
+            {
+                var z = ChampTiers.ReadFor(coaches[side]);
+                float act = Mathf.Lerp(DraftAI.MetaActLo, DraftAI.MetaActHi, Mathf.InverseLerp(30, 99, coaches[side] != null ? coaches[side].banPick : 30));
+                metaTab[side] = new float[Champions.Count];
+                for (int i = 0; i < metaTab[side].Length; i++) metaTab[side][i] = Mathf.Max(0.7f, 1f + z[i] * DraftAI.MetaZW * act);
+            }
+            return metaTab[side][c];
+        }
+        readonly float[][] metaTab = new float[2][];
+
         public bool Done => step >= Order.Length;
         public DraftStep Current => Order[step];
 
@@ -146,6 +165,12 @@ namespace ClutchLeague
 
         public static float Strength(PlayerData p, int c, int slot, float metaRead = 1f) =>
             MetaSeen(c, metaRead) * (0.55f + 0.45f * p.mastery[c] / 100f) * (0.5f + 0.5f * Skill(p, slot));
+
+        /// <summary>The same, with the draft side's own read of the meta (DraftState.Meta).</summary>
+        public static float Strength(DraftState d, int side, PlayerData p, int c, int slot) =>
+            (CoachMeta ? d.Meta(side, c) : MetaSeen(c, d.metaRead[side])) * (0.55f + 0.45f * p.mastery[c] / 100f) * (0.5f + 0.5f * Skill(p, slot));
+        public static bool CoachMeta = true;
+        public static float MetaZW = 0.025f, MetaActLo = 0.4f, MetaActHi = 1.2f, CompLo = 0.7f, CompHi = 1.3f;
 
         /// <summary>Champion strength as the staff read it: good analysts see the real meta, poor ones barely notice it.</summary>
         public static float MetaSeen(int c, float read) => 1f + (League.MetaPower(c) - 1f) * Mathf.Lerp(0.15f, 1.1f, read);
@@ -262,6 +287,7 @@ namespace ClutchLeague
             float stratW = Mathf.Lerp(0.02f, 0.08f, Mathf.Clamp01((d.coaches[side].strategy - 40f) / 59f));
             float denyW = Mathf.Lerp(0.3f, 0.65f, iq);
             float counterW = Mathf.Lerp(0.6f, 1.2f, iq);
+            float compW = Mathf.Lerp(CompLo, CompHi, Mathf.Clamp01((d.coaches[side].strategy - 40f) / 59f));
 
             var list = new List<Suggestion>();
             for (int c = 0; c < Champions.Count; c++)
@@ -274,11 +300,12 @@ namespace ClutchLeague
                     // ban what THEY would be best on in a position they still need; spare what we want ourselves
                     var theirSlots = theirOpen.Where(def.Plays).ToList();
                     if (theirSlots.Count == 0) continue;
-                    int bestSl = theirSlots.OrderByDescending(sl => Strength(them[sl], c, sl, mr)).First();
-                    float theirs = Strength(them[bestSl], c, bestSl, mr);
-                    float ours = myOpen.Where(def.Plays).Select(sl => Strength(me[sl], c, sl, mr)).DefaultIfEmpty(0).Max();
+                    // their strength as WE read the meta (our staff's view, not theirs)
+                    int bestSl = theirSlots.OrderByDescending(sl => Strength(d, side, them[sl], c, sl)).First();
+                    float theirs = Strength(d, side, them[bestSl], c, bestSl);
+                    float ours = myOpen.Where(def.Plays).Select(sl => Strength(d, side, me[sl], c, sl)).DefaultIfEmpty(0).Max();
                     float counter = Counter(new List<int> { c }, myPicks) * counterW;
-                    float sc = theirs + counter - ours * 0.55f + (MetaSeen(c, mr) - 1f);
+                    float sc = theirs + counter - ours * 0.55f + ((CoachMeta ? d.Meta(side, c) : MetaSeen(c, mr)) - 1f);
                     string why = "";
                     if (explain)
                     {
@@ -300,17 +327,18 @@ namespace ClutchLeague
                 float counter2 = (Counter(with, theirPicks) - Counter(myPicks, theirPicks)) * counterW;
                 float exposed = (Counter(theirPicks, with) - Counter(theirPicks, myPicks)) * counterW;
                 var theirFits = theirOpen.Where(def.Plays).ToList();
-                float deny = theirFits.Count > 0 ? Mathf.Max(0, theirFits.Max(sl => Strength(them[sl], c, sl, mr)) - 0.62f) * denyW : 0;
+                float deny = theirFits.Count > 0 ? Mathf.Max(0, theirFits.Max(sl => Strength(d, side, them[sl], c, sl)) - 0.62f) * denyW : 0;
                 foreach (var sl in slots)
                 {
-                    float fit = Strength(me[sl], c, sl, mr) - (offRole ? 0.35f : 0f) + StratFit(def, strat, sl) * stratW;
+                    float fit = Strength(d, side, me[sl], c, sl) - (offRole ? 0.35f : 0f) + StratFit(def, strat, sl) * stratW;
                     // scarce positions: grab a champion for them while there are still good ones
                     int left = PoolLeft(d, sl, side);
                     float scarce = left <= 3 ? 0.12f : left <= 5 ? 0.05f : 0f;
                     // the lane matchup: beating (or losing to) the champion this player will face in lane counts extra
                     float lane = 0;
                     foreach (var e in LaneFoes(d, side, sl)) lane += Edge(c, e) * counterW * LaneCounterW;
-                    float sc = fit + structure + syn + counter2 - exposed + deny + scarce + lane;
+                    // game plan knowledge: how much the comp's shape and synergy count
+                    float sc = fit + (structure + syn) * compW + counter2 - exposed + deny + scarce + lane;
                     sc += Gauss(c * 7 + sl, d.step, side) * Mathf.Lerp(0.05f, 0.008f, iq);
                     string why = explain ? Explain(d, side, c, sl, fit, structure, syn, counter2 + Mathf.Max(0, lane), exposed + Mathf.Max(0, -lane), deny, scarce) : "";
                     list.Add(new Suggestion { champ = c, slot = sl, score = sc, why = why });
@@ -363,7 +391,7 @@ namespace ClutchLeague
 
         /// <summary>How good a champion is in a slot for that side's player there (off-position costs a lot).</summary>
         public static float SlotValue(DraftState d, int side, int c, int slot) =>
-            Strength(d.players[side][slot], c, slot, d.metaRead[side]) - (Champions.Get(c).Plays(slot) ? 0f : 0.35f);
+            Strength(d, side, d.players[side][slot], c, slot) - (Champions.Get(c).Plays(slot) ? 0f : 0.35f);
 
         /// <summary>The best single swap of two players' champions and what it gains (0 = none worth making).</summary>
         public static float BestSwap(DraftState d, int side, out int a, out int b)

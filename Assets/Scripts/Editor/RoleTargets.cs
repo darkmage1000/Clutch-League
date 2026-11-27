@@ -300,6 +300,72 @@ namespace ClutchLeague.EditorTools
                 + $" | tower health lost to minions alone {towerHpLost / n:0} a game | cs@15 top {cs15[0] / (2f * n):0} mid {cs15[2] / (2f * n):0} bot {cs15[3] / (2f * n):0}";
         }
 
+        /// <summary>
+        /// Marksman deaths (2026-11-27, user: "ADCs stop chasing the low-health ADC and turn and kill the enemy support who
+        /// is over-chasing"). Whole games: how often a marksman dies while hitting someone other than its killer
+        /// ("tunnel" deaths), how often its target at death was running away, and the marksman's damage share,
+        /// deaths and kills a game.
+        /// </summary>
+        public static string AdcDeaths(int n = 10, int seed = 9300, bool mine = false)
+        {
+            var rng = new System.Random(seed);
+            int deaths = 0, tunnel = 0, chasing = 0, kills = 0, bySup = 0, supKills = 0, supDeaths = 0; float share = 0;
+            MatchSim cur = null;
+            MatchSim.TestKill = (src, dst) =>
+            {
+                if (dst.kind != Kind.Champion || dst.slot != 3) return;
+                deaths++;
+                Unit killer = null; float best = -99;
+                foreach (var e in cur.teams[1 - dst.team]) if (cur.time - dst.hitBy[e.cid] < 8f && dst.hitBy[e.cid] > best) { best = dst.hitBy[e.cid]; killer = e; }
+                var tg = dst.brain.target;
+                if (tg != null && tg.IsChamp && killer != null && tg != killer && cur.time - dst.hitBy[killer.cid] < 3f) tunnel++;
+                if (tg != null && tg.IsChamp && (tg.brain.mode == Mode.Retreat || tg.brain.mode == Mode.Recall)) chasing++;
+                if (src != null && src.IsChamp && src.slot == 4) bySup++;
+            };
+            try
+            {
+                for (int g = 0; g < n; g++)
+                {
+                    var sim = ProbeSim(g, seed, rng, mine);
+                    sim.recordEvents = false; cur = sim;
+                    sim.RunToEnd();
+                    float all = 0, adc = 0;
+                    foreach (var tm in sim.teams) foreach (var u in tm) { all += u.dmgDealt; if (u.slot == 3) { adc += u.dmgDealt; kills += u.kills; } if (u.slot == 4) { supKills += u.kills; supDeaths += u.deaths; } }
+                    share += adc / Mathf.Max(1f, all);
+                }
+            }
+            finally { MatchSim.TestKill = null; }
+            return $"{n} games: marksman deaths {deaths / (2f * n):0.0} a game, kills {kills / (2f * n):0.0}, damage share {100f * share / n:0}% | died hitting someone other than the killer {100f * tunnel / Mathf.Max(1, deaths):0}% | died chasing a runner {100f * chasing / Mathf.Max(1, deaths):0}% | last hit by the enemy support {100f * bySup / Mathf.Max(1, deaths):0}% | supports {supKills / (2f * n):0.0} kills / {supDeaths / (2f * n):0.0} deaths a game";
+        }
+
+        /// <summary>
+        /// Does a better drafting staff win more (2026-11-27, user: "coaches should draft based on ban & pick, accounting
+        /// for their research and game plan knowledge, to build a good meta comp")? Equal Lv 78 players on both sides;
+        /// one side drafts with a strong staff (ban & pick, research, game plan = hi), the other weak (lo); sides
+        /// alternate. Returns the strong staff's win rate. Needs a loaded league (meta win rates).
+        /// </summary>
+        public static string CoachDraft(int n = 16, int seed = 5600, int hi = 95, int lo = 35)
+        {
+            if (League.S == null) League.Load();
+            var t = typeof(AiTest); var fl = BindingFlags.NonPublic | BindingFlags.Static;
+            var team = t.GetMethod("Team", fl);
+            int wins = 0;
+            for (int g = 0; g < n; g++)
+            {
+                var strong = new CoachData { name = "Strong" + g % 3, banPick = hi, research = hi, gamePlan = hi, sweetTalk = 50, training = 50, strat = g % 6 };
+                var weak = new CoachData { name = "Weak" + g % 3, banPick = lo, research = lo, gamePlan = lo, sweetTalk = 50, training = 50, strat = (g + 3) % 6 };
+                var pa = (List<PlayerData>)team.Invoke(null, new object[] { 78 }); var pb = (List<PlayerData>)team.Invoke(null, new object[] { 78 });
+                bool sBlue = g % 2 == 0;
+                float rs = Mathf.InverseLerp(30, 99, hi), rw = Mathf.InverseLerp(30, 99, lo);
+                var d = sBlue ? DraftAI.AutoDraft(pa, pb, strong, weak, rs, rw) : DraftAI.AutoDraft(pa, pb, weak, strong, rw, rs);
+                var sim = new MatchSim(new[] { pa, pb }, new[] { d.Lineup(0), d.Lineup(1) }, seed + g);
+                sim.recordEvents = false;
+                sim.RunToEnd();
+                if (sim.winner == (sBlue ? 0 : 1)) wins++;
+            }
+            return $"strong staff ({hi}) vs weak ({lo}), equal players: {100f * wins / n:0}% ({wins}/{n})";
+        }
+
         public static string Comebacks(int n = 12, int seed = 6600)
         {
             var t = typeof(AiTest); var fl = BindingFlags.NonPublic | BindingFlags.Static;

@@ -1175,7 +1175,9 @@ namespace ClutchLeague
                 bool finishing = target != null && target.IsChamp && target.alive && target.HpPct < 0.3f && Killable(target);
                 // a monster on us (2026-11-25): the same read; stay only to finish it off
                 if (near.Count == 0) finishing = monsterOn.HpPct < 0.12f;
-                inDanger = left < warn && u.HpPct < (u.slot == 3 ? 0.8f : 0.7f) && !finishing && (bal < 2f || near.Count == 0);
+                // having just turned on a lone chaser: see it through unless it's going badly (health under TurnMinHp)
+                bool turned = s.time < turnUntil && turnedOn != null && turnedOn.alive && u.HpPct > TurnMinHp;
+                inDanger = left < warn && u.HpPct < (u.slot == 3 ? 0.8f : 0.7f) && !finishing && !turned && (bal < 2f || near.Count == 0);
                 if (inDanger && mode != Mode.Retreat && mode != Mode.Recall) { NoteRetreat(1); mode = Mode.Retreat; Escapes++; }
                 // trading out (2026-11-27, user: "every touch shouldn't lead to death"): in the lane phase a laner losing
                 // the exchange - under TradeOutHp and TradeOutGap below the healthiest enemy here - leaves before it becomes
@@ -1192,6 +1194,40 @@ namespace ClutchLeague
                 && Npc.TowerAt(s, u.team, u.pos, 0f) != null && s.Rand < 0.4f + 0.6f * dec)
                 mode = IsJungler ? Mode.Jungle : Mode.Lane;
             if (mode == Mode.Retreat && near.Count == 0 && monsterOn == null && Smart && u.HpPct < 0.6f && !Map.InFountain(u.pos, u.team)) { StartRecall(); return; }
+            // turning on the chaser (2026-11-27, user: "ADCs turn and kill the enemy support who is over-chasing"): 68 of 79
+            // marksman deaths came while running, mostly run down by one enemy. Running from a lone chaser we (with any
+            // teammates close by) can beat - or finish - is a mistake: turn and fight it. Good players read it.
+            if (TurnOnChaser && Squishy && u.Ranged && !IsSupport && mode == Mode.Retreat && near.Count > 0 && u.HpPct > TurnMinHp && (DebugOff & 128) == 0 && s.Rand < 0.25f + 0.75f * dec)
+            {
+                Unit chaser = null; int chasers = 0;
+                foreach (var e in near) if (e.brain.target == u && (e.pos - u.pos).sqrMagnitude < 64f) { chasers++; chaser = e; }
+                if (chasers == 1 && near.Count <= 2 && !Npc.TowerThreat(s, u.team, chaser.pos))
+                {
+                    float mine = Power(u), theirs = 0f;
+                    foreach (var a in s.Allies(u)) if (a != u && a.alive && (a.pos - u.pos).sqrMagnitude < 64f) mine += Power(a);
+                    foreach (var e in near) theirs += Power(e);
+                    if (Killable(chaser) || mine >= theirs * TurnBal)
+                    { mode = Mode.Fight; target = chaser; inDanger = false; Commit(2.5f); turnUntil = s.time + 2.5f; turnedOn = chaser; TurnArounds++; }
+                }
+            }
+            // the support turns back for its marksman: someone is on our marksman close by - help (peel), even from a
+            // retreat, while the support has health to spare (good supports every time)
+            if (SupportPeel && IsSupport && (mode == Mode.Retreat || mode == Mode.Lane || mode == Mode.Plan) && u.HpPct > PeelMinHp && s.Rand < 0.3f + 0.7f * dec)
+            {
+                var adc = BotCarry();
+                if (adc != null && (adc.pos - u.pos).sqrMagnitude < 10f * 10f)
+                {
+                    Unit diver = null; float dd = PeelReach;
+                    foreach (var e in near)
+                    {
+                        if (e.brain.target != adc || Npc.TowerThreat(s, u.team, e.pos)) continue;
+                        float d2 = (e.pos - adc.pos).magnitude;
+                        if (d2 < dd) { dd = d2; diver = e; }
+                    }
+                    if (diver != null && (mode != Mode.Fight || target != diver))
+                    { mode = Mode.Fight; target = diver; inDanger = false; Commit(2f); turnUntil = s.time + 2f; turnedOn = diver; Peels++; SupportPeels++; }
+                }
+            }
 
             // gold to spend: good players go home to finish an item (or with a big pile) when nothing's going on;
             // weak players carry gold around for far too long
@@ -1695,6 +1731,7 @@ namespace ClutchLeague
                 // reading a chase is game sense: weak players often give up on catchable ones and run after the rest
                 foreach (var e in near)
                 {
+                    if (IsSupport && SupportPeel && !(Killable(e) && (e.pos - u.pos).magnitude <= u.range + 1f)) continue;   // supports leave chases to the carries
                     bool go = (s.Rand < dec ? WorthChasing(e) : e.HpPct < 0.35f && s.Rand < 0.3f) && s.Rand < 1f / Calm;   // base calm: let more go
                     if (go) { target = e; Commit(1.2f); why = "chase"; return true; }
                 }
@@ -1779,11 +1816,29 @@ namespace ClutchLeague
         }
 
         // ================================================================ TARGETING (fights)
+        public static bool SelfPeel = true, TurnOnChaser = true, SupportPeel = true;
+        public static float PeelReach = 6f, PeelMinHp = 0.4f;
+        public static int SupportPeels;
+        /// <summary>Our marksman (the bot carry), alive.</summary>
+        Unit BotCarry() { var a = s.teams[u.team][3]; return a != u && a.alive ? a : null; }
+        public static float TurnBal = 1.2f, TurnMinHp = 0.2f;
+        public static int TurnArounds;
+        float turnUntil; Unit turnedOn;
+        public static float SelfPeelW = 1.8f;
+        /// <summary>This enemy is attacking us from close by (its target, within its reach + 2.5 m).</summary>
+        bool OnMe(Unit e) => e.brain.target == u && (e.pos - u.pos).magnitude < e.range + e.radius + u.radius + 2.5f;
+
         void PickTarget()
         {
             Unit best = null; float bs = float.MinValue;
             Unit myCarry = null;
             foreach (var a in s.Allies(u)) if (a.alive && a != u && Champions.IsCarry(a.champ.role) && (a.pos - u.pos).sqrMagnitude < 100f) { myCarry = a; break; }
+            // self-peel (2026-11-27, user: "ADCs stop chasing the low-health ADC and turn and kill the enemy support who is
+            // over-chasing"): a ranged carry with someone on it fights that one, and doesn't walk off after a target out of
+            // reach while it's being hit. 31% of marksman deaths came while it was shooting someone other than its killer.
+            bool peelSelf = SelfPeel && Squishy && u.Ranged && !IsSupport;
+            int onMe = 0;
+            if (peelSelf) foreach (var e in near) if (OnMe(e)) onMe++;
             foreach (var e in near)
             {
                 float dist = (e.pos - u.pos).magnitude;
@@ -1802,13 +1857,27 @@ namespace ClutchLeague
                     sc *= 1f - Mathf.Min(0.6f, guards * 0.15f * dec);
                 }
                 if (!Squishy || IsSupport)
-                    if (myCarry != null && e.brain.target == myCarry && (e.pos - myCarry.pos).magnitude < 3.5f)
-                        sc *= 1f + 1.5f * dec * tw;
+                {
+                    // supports (2026-11-27, user: "make the support turn and help their ADC and not worry about securing every
+                    // kill"): whoever is on our marksman - or any carry - within PeelReach is the support's target first
+                    var guard = IsSupport && SupportPeel ? BotCarry() ?? myCarry : myCarry;
+                    float peelR = IsSupport && SupportPeel ? PeelReach : 3.5f;
+                    if (guard != null && e.brain.target == guard && (e.pos - guard.pos).magnitude < peelR)
+                        sc *= 1f + (IsSupport && SupportPeel ? 2.5f : 1.5f) * dec * tw;
+                }
+                // a support doesn't run after kills: a runner it can't finish right here is left to the others
+                if (IsSupport && SupportPeel && (e.brain.mode == Mode.Retreat || e.brain.mode == Mode.Recall) && !(dist <= u.range + 0.5f && Killable(e)))
+                    sc *= Mathf.Lerp(1f, 0.2f, dec);
                 // whoever dove a teammate under our tower (or sits stunned there) is the one to kill
                 if (Npc.TowerAt(s, u.team, e.pos, 0f) != null)
                 {
                     var v = e.brain.target;
                     if (e.stun > 0f || (v != null && v.IsChamp && v.team == u.team)) sc *= 1f + 1.2f * dec;
+                }
+                if (peelSelf && onMe > 0)
+                {
+                    if (OnMe(e)) sc *= 1f + SelfPeelW * dec;
+                    else if (dist > u.range + 0.5f) sc *= Mathf.Lerp(1f, 0.3f, dec);
                 }
                 // a runner we can't catch or finish isn't worth chasing
                 if ((e.brain.mode == Mode.Retreat || e.brain.mode == Mode.Recall) && dist > u.range + 1.5f && !Killable(e) && !WorthChasing(e))

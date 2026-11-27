@@ -1010,3 +1010,42 @@ User: "in the champion tab show our research level's idea of which champs are S-
   - SORT: ROLE / TIER button (`champByTier`) next to the role chips.
   - Picture: `Previews/Previews/Champions/tiers.png`.
 - **Not done:** the true tier is never shown, and nothing else reads `ChampTiers` (the AI draft keeps its own meta read, `MetaRead`).
+
+### Coaches draft from their own meta read; marksmen turn on lone chasers (2026-11-27)
+User: "coaches should draft based on ban & pick level, and that accounts for their research and game plan knowledge to build a good meta comp. To fix ADCs: stop chasing the low-health ADC and turn and kill the enemy support who is over-chasing".
+- **Draft:**
+  - `ChampTiers.ReadFor(coach)` gives every coach a tier read: true scores in sd units plus `NoiseFor(research)` noise, seeded by coach name, season and patch. The Champions tab's tiers are now your coach's `ReadFor`, so the tab and your coach's suggestions agree.
+  - `DraftState.Meta(side, c)` = 1 + read x `DraftAI.MetaZW` 0.025 x how much ban & pick acts on it (`MetaActLo` 0.4 .. `MetaActHi` 1.2).
+  - It replaces `MetaSeen(c, metaRead)` everywhere in `Rank` through `Strength(d, side, p, c, slot)`: picks, bans (their strength as WE read it), denial, `SlotValue`.
+  - Game plan scales comp structure + synergy (`compW` `CompLo` 0.7 .. `CompHi` 1.3).
+  - Ban & pick still drives counters, denial and draft noise (`iq`).
+  - `DraftAI.CoachMeta` false = the old read.
+- **Draft test** `RoleTargets.CoachDraft(n, seed, hi, lo)`: equal Lv 78 players, strong staff (all 95) vs weak (35), sides alternating. Needs a league with meta (the phone save was copied in, then the editor save restored).
+  - Old read: 67% over 48 games.
+  - New read at MetaZW 0.05: 54% - strong coaches leaned on the meta over their players' comfort picks.
+  - At 0.025: 66% over 32 (par), with research now able to mislead.
+- **Marksmen** (`Brain`):
+  - `RoleTargets.AdcDeaths(n, seed)` showed ~68 of 79 marksman deaths came while already retreating, mostly run down by one enemy targeting them.
+  - Only ~31-36% died hitting someone other than the killer, and only 1-3% while chasing a runner.
+- **`SelfPeel`** (`PickTarget`, ranged squishies, not supports): an enemy attacking us from close by (`OnMe`) scores x(1 + `SelfPeelW` 1.8 x dec). While anyone is on us, targets out of our range score down to x0.3.
+- **`TurnOnChaser`** (in `Act` after the retreat checks; ranged squishy carries only, health above `TurnMinHp` 0.2, chance `0.25 + 0.75 x dec`):
+  - A retreating carry with exactly one enemy chasing it within 8 m (2 or fewer enemies near, not under their tower) turns and fights it.
+  - Only when it can finish it, or our Power (with teammates within 8 m) is `TurnBal` 1.2 x theirs.
+  - Fights it out for 2.5 s (`turnUntil` / `turnedOn` suppress the danger read). Counter `TurnArounds`.
+  - For every role it was 32 turn-arounds a game and more deaths, so it is carries only.
+  - TurnBal 1.1: marksman kills 4.0 -> 4.8, deaths 4.1 -> 5.0, damage share 22 -> 24%. At 1.3 nothing changed.
+- **After:** RoleTargets marksman damage share ~22% (target 26-28) - still low since the calm-lanes work; the next lever if ADCs still feel weak. Skill bench 100 / 100 / 75%.
+- **Supports peel, don't chase** (same day, user: "ADC and support both target the enemy ADC, then the ADCs get chased by the support to their death a lot, so supports get fed. Make the support turn and help their ADC and not worry about securing every kill"). `Brain.SupportPeel` (off = before):
+  - `PickTarget`: for a support, anyone targeting our marksman (`BotCarry`, else a nearby carry) within `PeelReach` 6 m scores x(1 + 2.5 x dec x tw). Other roles keep 3.5 m / 1.5.
+  - A support lets a runner go (x down to 0.2) unless it is in range and `Killable`.
+  - `WantFight`'s chase branch skips anyone a support can't finish within range + 1 m.
+  - In `Act`, a support in Lane / Retreat / Plan with health above `PeelMinHp` 40% (chance 0.3 + 0.7 x dec) whose marksman is within 10 m turns on the enemy nearest the marksman that is targeting it. It commits for 2 s, with the danger read held off like a turn-around. Counter `SupportPeels`.
+  - On the user's league (12 games, `AdcDeaths(..., mine: true)`): marksman deaths 4.4 -> 2.8 a game, support kills 1.7 -> 1.1, support deaths 3.2 -> 2.8, ~42 support peels a game. Marksman damage share 24% either way.
+  - RoleTargets even teams: marksman damage 23%, gold 5.5k (second to mid), 4.3 deaths; 38 kills a game, 17.0 min. Skill bench 100 / 88 / 75%.
+
+### Marksman damage raise (2026-11-27)
+User: "give them a raise". The choice was damage, not health: with supports peeling, marksman deaths were already down to 2.8 a game, and more health would make lanes bloodier.
+- `MatchSim.CarryAdPerLevel` 0.035 -> 0.07 and `CarryAsPerLevel` 0.03 -> 0.055: scaling, so the raise is late, not in lane trades.
+- RoleTargets (10 even games): at 0.05 / 0.04 marksman damage share was 24% (games are ~15 min, so per-level scaling has little room). At 0.07 / 0.055 it is 27%, with the most gold (5.4k) and 3.4 deaths a game; mid 27%, top 18%, jungle 17%, support 11%.
+- Deaths before 10:00 (`Lanes`, seed 6100): top 0.7, mid 3.0, bot 3.0, support 2.1 - not up.
+- Skill bench 100 / 88%; Lv 78 v 72 63% over 24 games (this pair has ranged 58-80%).

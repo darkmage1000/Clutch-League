@@ -655,7 +655,7 @@ namespace ClutchLeague
 
         /// <summary>Marksmen scale: extra damage and attack speed per level on top of everyone's growth, so they are
         /// the weakest duelists early and the biggest sustained damage late.</summary>
-        public static float CarryAdPerLevel = 0.035f, CarryAsPerLevel = 0.03f;   // marksmen grow into the carries (0.015 / 0.018 until 2026-11-25)
+        public static float CarryAdPerLevel = 0.07f, CarryAsPerLevel = 0.055f;   // marksmen grow into the carries (0.015 / 0.018 until 2026-11-25, 0.035 / 0.03 until 2026-11-27)
         /// <summary>Champion damage dealt by whoever plays support (2026-11-25, role targets: supports did as much damage as the carries).</summary>
         public static float SupportDamage = 0.7f;
         public const float MaxCdr = 0.4f, MaxAttacks = 2.5f;
