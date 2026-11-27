@@ -202,7 +202,7 @@ namespace ClutchLeague
     /// two towers per lane and a core per base, a jungle on each side, two river objectives. Destroy the core to win.
     /// The same code plays the match you watch and every match round the league.
     /// </summary>
-    public class MatchSim
+    public partial class MatchSim
     {
         public const float Dt = 0.05f;
         /// <summary>A safety limit only: late death timers, the Colossus and the Ancient Drake are what end games.</summary>
@@ -407,7 +407,7 @@ namespace ClutchLeague
         /// champion-on-champion damage starts at EarlyChampDamage and reaches full at EarlyDamageUntil minutes. Before it,
         /// 40% of lane deaths came within 3 s of the first hit.</summary>
         public static float EarlyChampDamage = 0.65f, EarlyDamageUntil = 14f;
-        public float ChampDamageMul => Mathf.Lerp(EarlyChampDamage, 1f, Minutes / EarlyDamageUntil);
+        public float ChampDamageMul => duel ? 1f : Mathf.Lerp(EarlyChampDamage, 1f, Minutes / EarlyDamageUntil);   // lab duels: full damage
 
         public void Emit(SimEvent e) { if (recordEvents) events.Add(e); }
 
@@ -474,6 +474,7 @@ namespace ClutchLeague
             bool flip = (stepCount++ & 1) == 1;
             avgGold = (TeamGold(0) + TeamGold(1)) / 10f;
             if (time >= nextGoldSample) { nextGoldSample += GoldSampleEvery; goldDiff.Add(TeamGold(0) - TeamGold(1)); }
+            if (duel) DuelStep();
             if (time >= nextWave) { SpawnWaves(); nextWave += WaveEvery; }
             for (int t = 0; t < 2; t++)
             {
@@ -1150,6 +1151,7 @@ namespace ClutchLeague
                     break;
                 case Kind.Champion:
                     ChampDied(src, dst);
+                    if (duel) EndMatch(1 - dst.team);   // a lab duel ends on the first death (MatchSim.Duel.cs)
                     break;
             }
         }

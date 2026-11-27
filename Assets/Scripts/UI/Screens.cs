@@ -663,6 +663,8 @@ namespace ClutchLeague
             ((RectTransform)b.transform).At(1, 1, -204, 0, 156, 66, 1, 1);
             var d = U.Button(c, "PATCH NOTES", () => { showPatch = true; showItems = false; ShowHub(); }, showPatch ? U.Accent : U.Btn, 24, showPatch ? U.Bg : U.Text);
             ((RectTransform)d.transform).At(1, 1, -4, 0, 196, 66, 1, 1);
+            var lab = U.Button(c, "1V1 LAB", () => { Sfx.Click(); ShowLab(); }, U.Btn, 24);
+            ((RectTransform)lab.transform).At(1, 1, -604, 0, 186, 66, 1, 1);
         }
 
         /// <summary>
@@ -674,7 +676,7 @@ namespace ClutchLeague
             ChampItemSwitch(c);
             var log = League.S.patchLog ?? new List<PatchChange>();
             var head = U.Label(c, log.Count == 0 ? "No patch yet: the first one lands mid-season." : $"{U.Col(League.S.patchNotes, U.Accent)}", 24, U.Dim, TextAnchor.UpperLeft);
-            head.rectTransform.Span(0, 1, 1, 1); head.rectTransform.offsetMin = new Vector2(10, -96); head.rectTransform.offsetMax = new Vector2(-630, 0);
+            head.rectTransform.Span(0, 1, 1, 1); head.rectTransform.offsetMin = new Vector2(10, -96); head.rectTransform.offsetMax = new Vector2(-810, 0);
             var list = U.Scroll(c, out var sr, 8);
             ((RectTransform)sr.transform).Fill(0, 0, 0, 106);
             foreach (var patch in log.GroupBy(x => (x.season, x.patch)).OrderByDescending(g => g.Key.season * 100 + g.Key.patch))
@@ -715,7 +717,7 @@ namespace ClutchLeague
         {
             ChampItemSwitch(c);
             var head = U.Label(c, $"Gold is spent at your own fountain. Three slots each: a {U.Col("green", Items.TierColor[0])} part becomes a {U.Col("blue", Items.TierColor[1])} becomes a {U.Col("purple", Items.TierColor[2])} finished item. Players buy for their champion and the enemy team (smarter players read it better).", 24, U.Dim, TextAnchor.UpperLeft);
-            head.rectTransform.Span(0, 1, 1, 1); head.rectTransform.offsetMin = new Vector2(10, -96); head.rectTransform.offsetMax = new Vector2(-630, 0);
+            head.rectTransform.Span(0, 1, 1, 1); head.rectTransform.offsetMin = new Vector2(10, -96); head.rectTransform.offsetMax = new Vector2(-810, 0);
             var list = U.Scroll(c, out var sr, 8);
             ((RectTransform)sr.transform).Fill(0, 0, 0, 104);
             // who buys what: a purple in a build's top five against an average enemy team
@@ -761,7 +763,7 @@ namespace ClutchLeague
             string notes = string.IsNullOrEmpty(League.S.patchNotes) ? "No patch yet: the first one lands mid-season." : League.S.patchNotes;
             int research = ChampTiers.ResearchLevel;
             var head = U.Label(c, $"Tiers as your staff reads them: Research {U.Col(research.ToString(), U.Accent)} - {U.Col(ChampTiers.ReadWord(research), research >= 72 ? U.Good : research >= 50 ? U.Accent : U.Red)} (from win rates, stats and the patch).\n{U.Col(notes, U.Accent)}", 24, U.Dim, TextAnchor.UpperLeft);
-            head.rectTransform.Span(0, 1, 1, 1); head.rectTransform.offsetMin = new Vector2(10, -96); head.rectTransform.offsetMax = new Vector2(-630, 0);
+            head.rectTransform.Span(0, 1, 1, 1); head.rectTransform.offsetMin = new Vector2(10, -96); head.rectTransform.offsetMax = new Vector2(-810, 0);
             // role filter (ALL + the six roles)
             string[] roleTabs = { "ALL", "TANK", "FIGHTER", "ASSASSIN", "MARKSMAN", "MAGE", "SUPPORT" };
             for (int i = 0; i < roleTabs.Length; i++)

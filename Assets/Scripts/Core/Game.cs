@@ -142,6 +142,7 @@ namespace ClutchLeague
                 if (view.sim != null) view.FitCamera();
             }
             TickMatchHud();
+            TickLab();
             TickDraft();
             TickRound();
             if (Input.GetKeyDown(KeyCode.Escape)) OnBack();
@@ -158,6 +159,7 @@ namespace ClutchLeague
             U.Clear(popup);
             hud = null;
             draftUi = null;
+            labHp = null;
         }
 
         // ================================================================ POPUPS

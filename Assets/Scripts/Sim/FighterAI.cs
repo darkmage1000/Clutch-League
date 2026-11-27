@@ -1125,6 +1125,7 @@ namespace ClutchLeague
             if (chase != null && (!chase.alive || s.time > chaseUntil || Map.InFountain(chase.pos, chase.team))) chase = null;
             if (chase != null && !near.Contains(chase) && chase.Targetable(u) && (chase.pos - u.pos).sqrMagnitude < 16f * 16f) near.Add(chase);
 
+            if (s.duel) { DuelThink(); return; }       // 1v1 lab: fight to the death (MatchSim.Duel.cs)
             if (u.tpT > 0) { target = null; return; }   // channelling Teleport
             // ---- never stand under an enemy tower unless it's a dive worth making
             if (mode != Mode.Recall && EscapeTower()) return;
@@ -1827,6 +1828,22 @@ namespace ClutchLeague
         public static float SelfPeelW = 1.8f;
         /// <summary>This enemy is attacking us from close by (its target, within its reach + 2.5 m).</summary>
         bool OnMe(Unit e) => e.brain.target == u && (e.pos - u.pos).magnitude < e.range + e.radius + u.radius + 2.5f;
+
+        /// <summary>A lab duel: always fighting the other duelist, skills as in any fight, the usual fight movement
+        /// (kiting, spacing, dodging) - no retreat, no recall, no shopping.</summary>
+        void DuelThink()
+        {
+            Unit e = null;
+            foreach (var x in s.EnemyChamps(u)) if (x.alive) { e = x; break; }
+            if (e == null) { target = null; goal = u.pos; return; }
+            if (!near.Contains(e)) near.Add(e);
+            mode = Mode.Fight; target = e;
+            if (!u.Busy) TryAbility(u.champ.ult, true, false);
+            var first = Opener(); var second = first == u.champ.skill ? u.champ.skill2 : u.champ.skill;
+            if (!u.Busy) TryAbility(first, false, false);
+            if (!u.Busy) TryAbility(second, false, false);
+            PlanFightMovement();
+        }
 
         void PickTarget()
         {

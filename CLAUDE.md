@@ -1049,3 +1049,28 @@ User: "give them a raise". The choice was damage, not health: with supports peel
 - RoleTargets (10 even games): at 0.05 / 0.04 marksman damage share was 24% (games are ~15 min, so per-level scaling has little room). At 0.07 / 0.055 it is 27%, with the most gold (5.4k) and 3.4 deaths a game; mid 27%, top 18%, jungle 17%, support 11%.
 - Deaths before 10:00 (`Lanes`, seed 6100): top 0.7, mid 3.0, bot 3.0, support 2.1 - not up.
 - Skill bench 100 / 88%; Lv 78 v 72 63% over 24 games (this pair has ranged 58-80%).
+
+### 1V1 LAB (2026-11-27)
+User: "build me a 1v1 mode where I can test every character and pick my player stats on each for a true test" + "give me the ability to level the champs, grant items".
+- **Entry:** Champions tab > 1V1 LAB (a fourth switch button; the tab headers now end 810 px from the right).
+- **`UI/LabScreen.cs`** (`ShowLab`), one panel per side:
+  - Champion (CHANGE = a portrait grid of all champions), LEVEL 1-16, MASTERY 0-100, playstyle.
+  - The seven laner stats in steps of 5, with ALL 50 / 75 / 99 buttons.
+  - Three item slots: tap = pick any item, or EMPTY. The first hand pick starts from the auto build. AUTO BUILD + GOLD steps (`Lab.GoldSteps`) = what the AI buys for that gold, shown greyed until picked by hand.
+  - WATCH DUEL / RUN 20 DUELS / SWAP SIDES. RUN reports wins, average length, the winner's health left, damage each and time-limit games.
+- **Watching:** `MatchView` with fog off and a small HUD (two cards with level, items and health, a timer, the winner banner). 0.5x / 1x / 2x, AGAIN, BACK TO LAB. Ticked by `TickLab` from `Game.Update`.
+- **`Data/Lab.cs`:** the settings (`Lab.Sides`, session only) and `Run(n, seed)`.
+  - Lab players are built with the stats given, caps 100, mastery on the champion only, and a preference that suits the champion (both get the comfort).
+  - The duelists play the mid slot, so CS / Harass / Roam are their game sense (`dec`).
+- **`Sim/MatchSim.Duel.cs`** (`MatchSim` is now partial):
+  - `MatchSim.Duel(...)` = a normal sim with the other four of each side dead for good and removed from `units`, no waves (`nextWave` max), no camps.
+  - The duelists start in the middle of mid lane `DuelGap` 7 m apart, at the level, with the hand-picked items or `Shop` with the gold, every ability ready.
+  - `Brain.DuelThink` (first thing in `Think` when `s.duel`): always fighting the other one - ult, opener, second skill, `PlanFightMovement` - no retreat or recall.
+  - First death ends it (`Kill`). At `DuelCap` 90 s the higher health share wins (`timedOut`).
+  - `ChampDamageMul` is 1 in duels (the early-game 65% doesn't apply). `MatchView.DrawPitTimers` skips duels (the turned-off camps showed a garbage timer).
+- **First readings** (level 9, 3000 gold auto build, 75 stats):
+  - Brakka mirror 14/30 (fair).
+  - Gold 6000 v 3000: 30/30. Mastery 100 v 20: 25/30. Level 11 v 9: 18/30.
+  - Skill 95 v 50 in mirrors: mage, marksman and assassin 23-24/24 (duels last 2-4 s), but the Brakka (fighter) mirror 12/30 - a fighter-duel oddity worth a look.
+  - A tank mirror goes to the 90 s limit.
+- **Pictures:** `Previews/Previews/Lab/lab2.png`, `duel_end.png`.

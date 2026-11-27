@@ -722,6 +722,7 @@ namespace ClutchLeague
         readonly Dictionary<CampState, TextMesh[]> pitTimers = new Dictionary<CampState, TextMesh[]>();
         void DrawPitTimers()
         {
+            if (sim.duel) return;   // 1v1 lab: no drake or Colossus
             foreach (var c in sim.camps)
             {
                 if (c.def.side != 2) continue;
