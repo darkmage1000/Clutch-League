@@ -651,7 +651,7 @@ namespace ClutchLeague
         }
 
         // ---------------------------------------------------------------- CHAMPIONS
-        static bool showItems, showPatch;
+        static bool showItems, showPatch, champByTier;
 
         /// <summary>CHAMPIONS / ITEMS / PATCH NOTES switch at the top right of the Champions tab.</summary>
         void ChampItemSwitch(RectTransform c)
@@ -759,7 +759,8 @@ namespace ClutchLeague
             if (showPatch) { PatchNotesView(c); return; }
             ChampItemSwitch(c);
             string notes = string.IsNullOrEmpty(League.S.patchNotes) ? "No patch yet: the first one lands mid-season." : League.S.patchNotes;
-            var head = U.Label(c, $"League meta this season (your analyst reads it for the draft).\n{U.Col(notes, U.Accent)}", 24, U.Dim, TextAnchor.UpperLeft);
+            int research = ChampTiers.ResearchLevel;
+            var head = U.Label(c, $"Tiers as your staff reads them: Research {U.Col(research.ToString(), U.Accent)} - {U.Col(ChampTiers.ReadWord(research), research >= 72 ? U.Good : research >= 50 ? U.Accent : U.Red)} (from win rates, stats and the patch).\n{U.Col(notes, U.Accent)}", 24, U.Dim, TextAnchor.UpperLeft);
             head.rectTransform.Span(0, 1, 1, 1); head.rectTransform.offsetMin = new Vector2(10, -96); head.rectTransform.offsetMax = new Vector2(-630, 0);
             // role filter (ALL + the six roles)
             string[] roleTabs = { "ALL", "TANK", "FIGHTER", "ASSASSIN", "MARKSMAN", "MAGE", "SUPPORT" };
@@ -771,13 +772,17 @@ namespace ClutchLeague
                 var chip = U.Button(c, roleTabs[i], () => { champRole = r; ShowHub(); }, on ? rc : U.Btn, 22, on ? U.Bg : U.Text);
                 ((RectTransform)chip.transform).At(0, 1, 10 + i * 178, -104, 168, 56, 0, 1);
             }
+            var sortB = U.Button(c, champByTier ? "SORT: TIER" : "SORT: ROLE", () => { champByTier = !champByTier; ShowHub(); }, champByTier ? U.Accent : U.Btn, 22, champByTier ? U.Bg : U.Text);
+            ((RectTransform)sortB.transform).At(1, 1, -10, -104, 220, 56, 1, 1);
             var tip = U.Label(c, "Tap a champion for its full card.", 22, U.Dim, TextAnchor.MiddleRight);
-            tip.rectTransform.At(1, 1, -10, -104, 420, 56, 1, 1);
+            tip.rectTransform.At(1, 1, -240, -104, 400, 56, 1, 1);
             var list = U.Scroll(c, out var sr, 10);
             ((RectTransform)sr.transform).Fill(0, 0, 0, 172);
             var mine = League.Starters(League.S.myTeam);
             string dim = U.Hex(U.Dim);
-            foreach (var ch in Champions.All.Where(x => champRole < 0 || (int)x.role == champRole).OrderBy(x => x.role).ThenBy(x => x.name))
+            var shown = Champions.All.Where(x => champRole < 0 || (int)x.role == champRole);
+            shown = champByTier ? shown.OrderBy(x => ChampTiers.Seen(x.index)).ThenBy(x => x.role).ThenBy(x => x.name) : shown.OrderBy(x => x.role).ThenBy(x => x.name);
+            foreach (var ch in shown)
             {
                 var cc = ch;
                 var m = League.S.meta[ch.index];
@@ -787,6 +792,10 @@ namespace ClutchLeague
                 row.gameObject.AddComponent<Button>().onClick.AddListener(() => { Sfx.Click(); ShowChampInfo(cc, mine); });
                 var stripe = U.Box(row.transform, Champions.RoleColor[(int)ch.role], U.Square); stripe.rectTransform.At(0, 0.5f, 0, 0, 6, 206, 0, 0.5f);
                 U.Portrait(row.transform, ch, 124).rectTransform.At(0, 0.5f, 20, 0, 124, 124, 0, 0.5f);
+                // the tier your staff gives it (ChampTiers: as right as your research)
+                string tierName = ChampTiers.Names[ChampTiers.Seen(ch.index)];
+                var tb = U.Box(row.transform, new Color(0.05f, 0.06f, 0.09f, 0.95f), U.Chamfer, "Tier"); tb.rectTransform.At(0, 1, 12, -10, 52, 52, 0, 1);
+                var tl = U.Label(tb.transform, tierName, 34, U.TierColor(tierName), TextAnchor.MiddleCenter, FontStyle.Bold); tl.rectTransform.Fill();
                 string pos = string.Join("/", Enumerable.Range(0, 5).Where(ch.Plays).Select(i => SlotShort[i]));
                 var nm = U.Label(row.transform, $"<b>{ch.name}</b>  <size=22>{U.Col(Champions.RoleName(ch.role), Champions.RoleColor[(int)ch.role])}  {U.Col(Champions.CurveName[(int)ch.curve].ToLower(), Champions.CurveColor[(int)ch.curve])}  <color=#{dim}>{(ch.magic ? "magic" : "physical")} · {(ch.Ranged ? "ranged" : "melee")} · {pos}</color></size>", 34, U.Text, TextAnchor.UpperLeft);
                 nm.rectTransform.At(0, 1, 160, -12, 640, 48, 0, 1);

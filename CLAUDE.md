@@ -990,3 +990,23 @@ User: "if their wave is in a bad state or needs pushing they delay grouping for 
   - The caller doesn't wait for waves.
   - The pre-9:00 mid / marksman early-drake rule doesn't apply.
   - Check (10 games, only blue's plan changed): blue took 1.1 drakes a game on Normal, 1.4 on Rush.
+
+### Champion tier list read by your research (2026-11-27)
+User: "in the champion tab show our research level's idea of which champs are S-C tier. 100 research gets it right based on their stats and win rates, 75 mostly right, 50 is 50/50 and below that just bad at guessing".
+- **`Data/ChampTiers.cs`, true strength `Score(c)`:**
+  - The league win rate, shrunk toward 50% by `WinPrior` 12 games, x `WinW` 6.
+  - Plus base stats against the class median (half log effective health, half log attack x speed) x `StatW` 1.
+  - Plus (patch - 1) x `PatchW` 4.
+  - Ranked into S / A / B / C by `TierShare` 15 / 25 / 35 / 25%.
+  - With no games yet (season start) it is stats and patch only.
+- **Your read `Seen(c)`:**
+  - The same scores plus a Gaussian of `NoiseFor(research)` x their standard deviation (0 at 99+, 0.2 at 75, 0.85 at 50, 3 at 30), re-ranked with the same shares.
+  - The noise is seeded per champion, season and patch count, so a guess holds for a patch.
+  - Uses the staff's best research (`coach.research`, the composite coach).
+- **Accuracy:** `AccuracyAt(research)` = share of champions put in their true tier, 30 seeds: 30 -> 33% (random is ~28%), 40 -> 38%, 50 -> 49%, 60 -> 54%, 75 -> 77%, 85 -> 86%, 95 -> 96%, 99 -> 100%.
+- **UI** (Champions tab):
+  - Header: "Tiers as your staff reads them: Research N - spot on / mostly right / a coin flip / guesswork".
+  - A tier badge (S / A / B / C in `U.TierColor`) over each portrait.
+  - SORT: ROLE / TIER button (`champByTier`) next to the role chips.
+  - Picture: `Previews/Previews/Champions/tiers.png`.
+- **Not done:** the true tier is never shown, and nothing else reads `ChampTiers` (the AI draft keeps its own meta read, `MetaRead`).
